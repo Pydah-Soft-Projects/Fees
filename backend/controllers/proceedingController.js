@@ -914,7 +914,7 @@ const createProceeding = async (req, res) => {
                 : computeProceedingYear(s.batch, academicYear),
             shareAmount: Math.round(Number(s.shareAmount) * 100) / 100
         }));
-        await ProceedingStudent.insertMany(studentDocs, { ordered: false }).catch(() => {});
+        await ProceedingStudent.insertMany(studentDocs, { ordered: false }).catch(() => { });
 
         res.status(201).json({ ...proceeding.toObject(), studentCount: studentDocs.length });
     } catch (error) {
@@ -1081,7 +1081,7 @@ const updateProceeding = async (req, res) => {
                     : computeProceedingYear(s.batch, updated.academicYear || req.body.academicYear),
                 shareAmount: Math.round(Number(s.shareAmount) * 100) / 100
             }));
-            if (docs.length > 0) await ProceedingStudent.insertMany(docs, { ordered: false }).catch(() => {});
+            if (docs.length > 0) await ProceedingStudent.insertMany(docs, { ordered: false }).catch(() => { });
             const withTotal = await Proceeding.findByIdAndUpdate(
                 req.params.id,
                 { amount: proceedingAmount, shareAmount: 0 },
