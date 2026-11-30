@@ -59,13 +59,28 @@ const getCanonicalCourses = async (forceRefresh = false) => {
             }
         });
 
+        const primaryCourseNamesAndCodes = new Map();
+        (courseRows || []).forEach((cr) => {
+            if (cr.name) primaryCourseNamesAndCodes.set(normalizeString(cr.name), Number(cr.id));
+            if (cr.code) primaryCourseNamesAndCodes.set(normalizeString(cr.code), Number(cr.id));
+        });
+
         const list = (courseRows || []).map((c) => {
             const cid = Number(c.id);
             const variantSet = new Set();
             if (c.name) variantSet.add(c.name.trim());
+            if (c.code) variantSet.add(c.code.trim());
+
             const studentVariants = studentVariantsByCourseId.get(cid);
             if (studentVariants) {
-                studentVariants.forEach((v) => variantSet.add(v));
+                studentVariants.forEach((v) => {
+                    const normV = normalizeString(v);
+                    const ownerCourseId = primaryCourseNamesAndCodes.get(normV);
+                    // Only add if it doesn't conflict with another course's primary name or code
+                    if (!ownerCourseId || ownerCourseId === cid) {
+                        variantSet.add(v);
+                    }
+                });
             }
             return {
                 id: cid,
@@ -128,8 +143,15 @@ const findMatchingCourses = async (identifier, optionalCollegeId = null) => {
         const normCollege = normalizeString(collegePart);
         const normCourse = normalizeString(coursePart);
         const matched = allCourses.filter((c) => {
-            const matchCollege = normalizeString(c.college_name) === normCollege || normalizeString(c.college_code) === normCollege;
-            const matchCourse = normalizeString(c.name) === normCourse || normalizeString(c.code) === normCourse || c.allNames.some((n) => normalizeString(n) === normCourse);
+            const matchCollege =
+                String(c.college_id) === collegePart ||
+                normalizeString(c.college_name) === normCollege ||
+                normalizeString(c.college_code) === normCollege;
+            const matchCourse =
+                String(c.id) === coursePart ||
+                normalizeString(c.name) === normCourse ||
+                normalizeString(c.code) === normCourse ||
+                c.allNames.some((n) => normalizeString(n) === normCourse);
             return matchCollege && matchCourse;
         });
         if (matched.length > 0) return matched;

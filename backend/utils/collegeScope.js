@@ -45,7 +45,11 @@ const resolveCanonicalCollegeNames = async (collegeNames = []) => {
         const trimmed = String(raw || '').trim();
         if (!trimmed) return;
         const norm = normalizeCollegeString(trimmed);
-        const match = canonicalList.find((c) => normalizeCollegeString(c.name) === norm);
+        const match = canonicalList.find((c) =>
+            String(c.id) === trimmed ||
+            normalizeCollegeString(c.code) === norm ||
+            normalizeCollegeString(c.name) === norm
+        );
         if (match) {
             resolved.add(match.name);
         } else {
@@ -126,13 +130,8 @@ const getUserCollegeNames = async (user) => {
         : (user.college ? [user.college] : []);
     const explicitColleges = await resolveCanonicalCollegeNames(rawExplicit);
 
-    if (fromCampuses.length > 0 && explicitColleges.length > 0) {
-        const explicitNorms = new Set(explicitColleges.map(normalizeCollegeString));
-        const scoped = fromCampuses.filter((c) => explicitNorms.has(normalizeCollegeString(c)));
-        return scoped.length > 0 ? scoped : explicitColleges;
-    }
-    if (fromCampuses.length > 0) return fromCampuses;
     if (explicitColleges.length > 0) return explicitColleges;
+    if (fromCampuses.length > 0) return fromCampuses;
 
     // Superadmin/admin with no campus/college assignment → all colleges
     if (isUnscopedAdmin(user) && campusIds.length === 0 && explicitColleges.length === 0) {

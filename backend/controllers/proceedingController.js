@@ -4,6 +4,7 @@ const Transaction = require('../models/Transaction');
 const FeeStructure = require('../models/FeeStructure');
 const FeeHead = require('../models/FeeHead');
 const collegeScope = require('../utils/collegeScope');
+const courseScope = require('../utils/courseScope');
 const db = require('../config/sqlDb');
 const {
     getFeeHeadDueForYear,
@@ -60,7 +61,7 @@ const canVerifyProceeding = (user) => {
 const validateProceedingAccess = async (proceeding, user) => {
     if (!proceeding) return true;
     const allowedColleges = await collegeScope.getUserCollegeNames(user);
-    const allowedCourses = user.courses?.length > 0 ? user.courses : null;
+    const allowedCourseIds = await courseScope.resolveAllowedCourseIds(user);
 
     // Multi-course / multi-college proceedings: allow if user can access any mapped student
     if (proceeding.college === 'Multiple' || proceeding.course === 'Multiple') {
@@ -68,17 +69,21 @@ const validateProceedingAccess = async (proceeding, user) => {
             .select('college course')
             .lean();
         if (!students.length) return true;
-        return students.some(s => {
-            if (allowedColleges && !allowedColleges.includes(s.college)) return false;
-            if (allowedCourses && !allowedCourses.includes(`${s.college}|${s.course}`)) return false;
+        for (const s of students) {
+            if (allowedColleges && !allowedColleges.includes(s.college)) continue;
+            if (allowedCourseIds !== null) {
+                const isPerm = await courseScope.isCoursePermitted(`${s.college}|${s.course}`, user);
+                if (!isPerm) continue;
+            }
             return true;
-        });
+        }
+        return false;
     }
 
     if (allowedColleges && !allowedColleges.includes(proceeding.college)) return false;
-    if (allowedCourses) {
-        const matchString = `${proceeding.college}|${proceeding.course}`;
-        if (!allowedCourses.includes(matchString)) return false;
+    if (allowedCourseIds !== null) {
+        const isPerm = await courseScope.isCoursePermitted(`${proceeding.college}|${proceeding.course}`, user);
+        if (!isPerm) return false;
     }
     return true;
 };

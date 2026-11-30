@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import api from '../lib/api';
 import Sidebar from './Sidebar';
 import { Edit2, Trash2, Key, UserX, UserCheck } from 'lucide-react';
@@ -16,6 +16,8 @@ const UserManagement = () => {
     const [message, setMessage] = useState('');
     const [colleges, setColleges] = useState([]);
     const [hierarchy, setHierarchy] = useState({});
+    const [collegeIds, setCollegeIds] = useState({});
+    const [collegeCodes, setCollegeCodes] = useState({});
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [editingUserId, setEditingUserId] = useState(null);
@@ -52,8 +54,20 @@ const UserManagement = () => {
     const visibleColleges = useMemo(() => {
         if (!formData.campuses?.length) return [];
         const campusCollegeNames = getCollegeNamesForCampuses(campusList, formData.campuses);
-        return colleges.filter((c) => campusCollegeNames.includes(c));
+        const allCampusedColleges = new Set();
+        (campusList || []).forEach(cmp => cmp.colleges?.forEach(col => allCampusedColleges.add(col.name)));
+        return colleges.filter((c) => campusCollegeNames.includes(c) || !allCampusedColleges.has(c));
     }, [formData.campuses, campusList, colleges]);
+
+    const getCollegeDisplayName = useCallback((collegeIdOrName) => {
+        for (const [name, id] of Object.entries(collegeIds)) {
+            if (Number(id) === Number(collegeIdOrName)) return name;
+        }
+        for (const [name, code] of Object.entries(collegeCodes)) {
+            if (String(code).toUpperCase() === String(collegeIdOrName).toUpperCase()) return name;
+        }
+        return String(collegeIdOrName);
+    }, [collegeIds, collegeCodes]);
 
     const availablePages = [
         { name: 'Dashboard', path: '/dashboard' },
@@ -185,6 +199,8 @@ const UserManagement = () => {
             if (response.data && response.data.hierarchy) {
                 setColleges(Object.keys(response.data.hierarchy));
                 setHierarchy(response.data.hierarchy);
+                setCollegeIds(response.data.collegeIds || {});
+                setCollegeCodes(response.data.collegeCodes || {});
             }
         } catch (error) { console.error('Error fetching metadata', error); }
     };
@@ -226,8 +242,18 @@ const UserManagement = () => {
 
         if (currentCampuses.includes(numericId)) {
             updatedCampuses = currentCampuses.filter((id) => id !== numericId);
-            updatedColleges = updatedColleges.filter((c) => !campusCollegeNames.includes(c));
-            updatedCourses = updatedCourses.filter((c) => !campusCollegeNames.some((name) => c.startsWith(`${name}|`)));
+            const campusCollegeIds = campus?.colleges?.map((c) => c.id) || [];
+            const campusCollegeCodes = campus?.colleges?.map((c) => c.code) || [];
+            updatedColleges = updatedColleges.filter((c) => {
+                const matchId = campusCollegeIds.includes(Number(c));
+                const matchName = campusCollegeNames.includes(c);
+                const matchCode = campusCollegeCodes.includes(c);
+                return !matchId && !matchName && !matchCode;
+            });
+            updatedCourses = updatedCourses.filter((c) => {
+                const prefix = c.split('|')[0] || '';
+                return !campusCollegeNames.includes(prefix) && !campusCollegeCodes.includes(prefix);
+            });
         } else {
             updatedCampuses = [...currentCampuses, numericId];
         }
@@ -243,16 +269,30 @@ const UserManagement = () => {
     const handleCollegeToggle = (collegeName) => {
         const currentColleges = formData.colleges || [];
         const currentCourses = formData.courses || [];
+        const cid = collegeIds[collegeName];
+        const collegeCode = collegeCodes[collegeName];
         const normCollege = collegeName.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+        const isMatchingCollege = (c) =>
+            (cid && Number(c) === Number(cid)) ||
+            (collegeCode && String(c).toUpperCase() === String(collegeCode).toUpperCase()) ||
+            String(c).toLowerCase().replace(/[^a-z0-9]/g, '') === normCollege;
+
+        const isMatchingCourseOfCollege = (courseStr) => {
+            const prefix = courseStr.split('|')[0] || '';
+            return (collegeCode && prefix.toUpperCase() === String(collegeCode).toUpperCase()) ||
+                   prefix.toLowerCase().replace(/[^a-z0-9]/g, '') === normCollege;
+        };
+
+        const exists = currentColleges.some(isMatchingCollege);
         let updatedColleges;
         let updatedCourses = [...currentCourses];
 
-        const exists = currentColleges.some(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') === normCollege);
         if (exists) {
-            updatedColleges = currentColleges.filter(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') !== normCollege);
-            updatedCourses = currentCourses.filter(c => c.split('|')[0].toLowerCase().replace(/[^a-z0-9]/g, '') !== normCollege);
+            updatedColleges = currentColleges.filter(c => !isMatchingCollege(c));
+            updatedCourses = currentCourses.filter(c => !isMatchingCourseOfCollege(c));
         } else {
-            updatedColleges = [...currentColleges, collegeName];
+            updatedColleges = [...currentColleges, cid ? Number(cid) : collegeName];
         }
 
         setFormData({
@@ -263,16 +303,25 @@ const UserManagement = () => {
     };
 
     const handleCourseToggle = (collegeName, courseName) => {
-        const courseKey = `${collegeName}|${courseName}`;
-        const normCourseKey = courseKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const collegeCode = collegeCodes[collegeName] || hierarchy[collegeName]?.[courseName]?.collegeCode || collegeName;
+        const courseCode = hierarchy[collegeName]?.[courseName]?.code || courseName;
+        const stdCourseKey = `${collegeCode}|${courseCode}`;
+        const legacyCourseKey = `${collegeName}|${courseName}`;
+
+        const isMatch = (c) => {
+            const norm = String(c).toLowerCase().replace(/[^a-z0-9|]/g, '');
+            return norm === stdCourseKey.toLowerCase().replace(/[^a-z0-9|]/g, '') ||
+                   norm === legacyCourseKey.toLowerCase().replace(/[^a-z0-9|]/g, '');
+        };
+
         const currentCourses = formData.courses || [];
+        const exists = currentCourses.some(isMatch);
         let updatedCourses;
 
-        const exists = currentCourses.some(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') === normCourseKey);
         if (exists) {
-            updatedCourses = currentCourses.filter(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') !== normCourseKey);
+            updatedCourses = currentCourses.filter(c => !isMatch(c));
         } else {
-            updatedCourses = [...currentCourses, courseKey];
+            updatedCourses = [...currentCourses, stdCourseKey];
         }
 
         setFormData({
@@ -282,11 +331,23 @@ const UserManagement = () => {
     };
 
     const handleSelectAllCourses = (collegeName) => {
+        const collegeCode = collegeCodes[collegeName] || collegeName;
         const normCollege = collegeName.toLowerCase().replace(/[^a-z0-9]/g, '');
         const coursesOfCollege = Object.keys(hierarchy[collegeName] || {});
         const currentCourses = formData.courses || [];
-        const otherCourses = currentCourses.filter(c => c.split('|')[0].toLowerCase().replace(/[^a-z0-9]/g, '') !== normCollege);
-        const newCourses = coursesOfCollege.map(c => `${collegeName}|${c}`);
+
+        const isMatchingCourseOfCollege = (courseStr) => {
+            const prefix = courseStr.split('|')[0] || '';
+            return (collegeCode && prefix.toUpperCase() === String(collegeCode).toUpperCase()) ||
+                   prefix.toLowerCase().replace(/[^a-z0-9]/g, '') === normCollege;
+        };
+
+        const otherCourses = currentCourses.filter(c => !isMatchingCourseOfCollege(c));
+        const newCourses = coursesOfCollege.map(courseName => {
+            const courseCode = hierarchy[collegeName]?.[courseName]?.code || courseName;
+            return `${collegeCode}|${courseCode}`;
+        });
+
         setFormData({
             ...formData,
             courses: [...otherCourses, ...newCourses]
@@ -294,9 +355,17 @@ const UserManagement = () => {
     };
 
     const handleClearAllCourses = (collegeName) => {
+        const collegeCode = collegeCodes[collegeName] || collegeName;
         const normCollege = collegeName.toLowerCase().replace(/[^a-z0-9]/g, '');
         const currentCourses = formData.courses || [];
-        const updatedCourses = currentCourses.filter(c => c.split('|')[0].toLowerCase().replace(/[^a-z0-9]/g, '') !== normCollege);
+
+        const isMatchingCourseOfCollege = (courseStr) => {
+            const prefix = courseStr.split('|')[0] || '';
+            return (collegeCode && prefix.toUpperCase() === String(collegeCode).toUpperCase()) ||
+                   prefix.toLowerCase().replace(/[^a-z0-9]/g, '') === normCollege;
+        };
+
+        const updatedCourses = currentCourses.filter(c => !isMatchingCourseOfCollege(c));
         setFormData({
             ...formData,
             courses: updatedCourses
@@ -817,7 +886,16 @@ const UserManagement = () => {
                                                     // College Filter
                                                     if (collegeFilter !== 'All') {
                                                         const userColleges = user.colleges || [];
-                                                        if (!userColleges.includes(collegeFilter)) return false;
+                                                        const targetCid = collegeIds[collegeFilter];
+                                                        const targetCode = collegeCodes[collegeFilter];
+                                                        const targetNorm = collegeFilter.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+                                                        const matches = userColleges.some(c =>
+                                                            (targetCid && Number(c) === Number(targetCid)) ||
+                                                            (targetCode && String(c).toUpperCase() === String(targetCode).toUpperCase()) ||
+                                                            String(c).toLowerCase().replace(/[^a-z0-9]/g, '') === targetNorm
+                                                        );
+                                                        if (!matches) return false;
                                                     }
 
                                                     // Role Filter
@@ -888,16 +966,16 @@ const UserManagement = () => {
                                                         {user.colleges && user.colleges.length > 0 ? (
                                                             <div className="space-y-1">
                                                                 <div className="font-semibold text-xs text-gray-700">
-                                                                     {user.colleges.join(', ')}
+                                                                     {user.colleges.map(getCollegeDisplayName).join(', ')}
                                                                 </div>
                                                                 {user.courses && user.courses.length > 0 && (
-                                                                    <div className="text-[10px] text-gray-400 max-w-xs truncate" title={user.courses.map(c => c.split('|')[1]).join(', ')}>
-                                                                        Courses: {user.courses.map(c => c.split('|')[1]).join(', ')}
+                                                                    <div className="text-[10px] text-gray-400 max-w-xs truncate" title={user.courses.map(c => c.includes('|') ? c.split('|')[1] : c).join(', ')}>
+                                                                        Courses: {user.courses.map(c => c.includes('|') ? c.split('|')[1] : c).join(', ')}
                                                                     </div>
                                                                 )}
                                                             </div>
                                                         ) : (
-                                                            user.college || 'All Colleges'
+                                                            user.college ? getCollegeDisplayName(user.college) : 'All Colleges'
                                                         )}
                                                     </td>
                                                     {isSuperAdminUser && (
@@ -1313,7 +1391,13 @@ const UserManagement = () => {
                                                 <p className="text-xs text-gray-500">No colleges available for selected campus(es).</p>
                                             ) : (
                                                 visibleColleges.map(collegeName => {
-                                                    const isChecked = (formData.colleges || []).some(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') === collegeName.toLowerCase().replace(/[^a-z0-9]/g, ''));
+                                                    const cid = collegeIds[collegeName];
+                                                    const collegeCode = collegeCodes[collegeName];
+                                                    const isChecked = (formData.colleges || []).some(c =>
+                                                        (cid && Number(c) === Number(cid)) ||
+                                                        (collegeCode && String(c).toUpperCase() === String(collegeCode).toUpperCase()) ||
+                                                        String(c).toLowerCase().replace(/[^a-z0-9]/g, '') === collegeName.toLowerCase().replace(/[^a-z0-9]/g, '')
+                                                    );
                                                     const collegeCourses = hierarchy[collegeName] ? Object.keys(hierarchy[collegeName]) : [];
                                                     return (
                                                         <div key={collegeName} className="border-b last:border-b-0 pb-3 last:pb-0">
@@ -1350,9 +1434,15 @@ const UserManagement = () => {
                                                                     </div>
                                                                     <div className="grid grid-cols-2 gap-1.5">
                                                                         {collegeCourses.map(courseName => {
-                                                                            const courseKey = `${collegeName}|${courseName}`;
-                                                                            const normCourseKey = courseKey.toLowerCase().replace(/[^a-z0-9]/g, '');
-                                                                            const isCourseChecked = (formData.courses || []).some(c => c.toLowerCase().replace(/[^a-z0-9]/g, '') === normCourseKey);
+                                                                            const collegeCode = collegeCodes[collegeName] || hierarchy[collegeName]?.[courseName]?.collegeCode || collegeName;
+                                                                            const courseCode = hierarchy[collegeName]?.[courseName]?.code || courseName;
+                                                                            const stdCourseKey = `${collegeCode}|${courseCode}`;
+                                                                            const legacyCourseKey = `${collegeName}|${courseName}`;
+                                                                            const isCourseChecked = (formData.courses || []).some(c => {
+                                                                                const norm = String(c).toLowerCase().replace(/[^a-z0-9|]/g, '');
+                                                                                return norm === stdCourseKey.toLowerCase().replace(/[^a-z0-9|]/g, '') ||
+                                                                                       norm === legacyCourseKey.toLowerCase().replace(/[^a-z0-9|]/g, '');
+                                                                            });
                                                                             return (
                                                                                 <label key={courseName} className="flex items-center space-x-1.5 cursor-pointer p-0.5 rounded hover:bg-gray-50">
                                                                                     <input
@@ -2062,7 +2152,7 @@ const UserManagement = () => {
                                             <div>
                                                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Colleges</label>
                                                 <div className="text-sm text-gray-600 p-2 bg-gray-50 rounded">
-                                                    {viewPermissionsModal.user.colleges.join(', ')}
+                                                    {viewPermissionsModal.user.colleges.map(getCollegeDisplayName).join(', ')}
                                                 </div>
                                             </div>
                                         )}

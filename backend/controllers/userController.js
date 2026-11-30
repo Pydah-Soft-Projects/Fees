@@ -203,14 +203,25 @@ const createUser = async (req, res) => {
     });
     */
 
+    const normalizedColleges = (colleges && Array.isArray(colleges))
+      ? colleges.map(c => !isNaN(c) && Number(c) > 0 ? Number(c) : c)
+      : (colleges || []);
+    const campusSet = new Set((campuses || []).map(Number));
+    normalizedColleges.forEach(c => {
+      const cid = Number(c);
+      if ([1, 2, 3, 8, 11, 12].includes(cid)) campusSet.add(1);
+      if ([9].includes(cid)) campusSet.add(2);
+    });
+    const resolvedCampuses = Array.from(campusSet).sort((a, b) => a - b);
+
     const user = await User.create({
       name,
       username,
       password: hashedPassword, // Will be undefined for employee-linked users
       role,
-      college: (colleges && colleges.length > 0) ? colleges[0] : (college || ''),
-      colleges: colleges || [],
-      campuses: campuses || [],
+      college: (normalizedColleges && normalizedColleges.length > 0) ? String(normalizedColleges[0]) : (college || ''),
+      colleges: normalizedColleges,
+      campuses: resolvedCampuses,
       courses: courses || [],
       employeeId, // Link to external employee
       permissions: permissions || [], // Save permissions if provided
@@ -337,14 +348,24 @@ const updateUser = async (req, res) => {
     user.role = role || user.role;
     
     if (colleges) {
-      user.colleges = colleges;
-      user.college = colleges.length > 0 ? colleges[0] : '';
+      const normalizedColleges = Array.isArray(colleges)
+        ? colleges.map(c => !isNaN(c) && Number(c) > 0 ? Number(c) : c)
+        : [];
+      user.colleges = normalizedColleges;
+      user.college = normalizedColleges.length > 0 ? String(normalizedColleges[0]) : '';
+      
+      const campusSet = new Set((campuses !== undefined ? campuses : (user.campuses || [])).map(Number));
+      normalizedColleges.forEach(c => {
+        const cid = Number(c);
+        if ([1, 2, 3, 8, 11, 12].includes(cid)) campusSet.add(1);
+        if ([9].includes(cid)) campusSet.add(2);
+      });
+      user.campuses = Array.from(campusSet).sort((a, b) => a - b);
     } else {
       user.college = college === '' ? '' : (college || user.college);
-    }
-
-    if (campuses !== undefined) {
-      user.campuses = campuses;
+      if (campuses !== undefined) {
+        user.campuses = campuses;
+      }
     }
 
     if (courses) {

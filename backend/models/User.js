@@ -32,7 +32,7 @@ const userSchema = mongoose.Schema({
     type: String, // College name for role-based scoping
   },
   colleges: {
-    type: [String],
+    type: [mongoose.Schema.Types.Mixed],
     default: []
   },
   campuses: {
