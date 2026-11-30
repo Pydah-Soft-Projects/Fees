@@ -1,16 +1,88 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import api from '../lib/api';
 import Sidebar from './Sidebar';
 
+const CANONICAL_COLLEGES = {
+    1: 'Pydah College of Engineering',
+    2: 'Pydah VRT Degree College',
+    3: 'Pydah College of Pharmacy',
+    8: 'Pydah Fisheries Polytechnic',
+    9: 'Pydah VRT Degree College (City Campus)',
+    10: 'Pydah Polytechnic of Agriculture, Draksharama',
+    11: 'Pydah Polytechnic of Agriculture, Patavala',
+    12: 'Pydah Animal Husbandry Polytechnic',
+    'PCE': 'Pydah College of Engineering',
+    'PDC': 'Pydah VRT Degree College',
+    'PCP': 'Pydah College of Pharmacy',
+    'PFP': 'Pydah Fisheries Polytechnic',
+    'PVRT CITY': 'Pydah VRT Degree College (City Campus)',
+    'PPAD': 'Pydah Polytechnic of Agriculture, Draksharama',
+    'PPAP': 'Pydah Polytechnic of Agriculture, Patavala',
+    'PAH': 'Pydah Animal Husbandry Polytechnic'
+};
+
 const UserProfile = () => {
-    const user = JSON.parse(localStorage.getItem('user')) || {};
-    const role = user.role;
+    const [userData, setUserData] = useState(() => JSON.parse(localStorage.getItem('user')) || {});
+    const [collegeNamesMap, setCollegeNamesMap] = useState({});
+    const [collegeCodesMap, setCollegeCodesMap] = useState({});
+    const role = userData.role;
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
 
     const [showPasswordModal, setShowPasswordModal] = useState(false);
+
+    useEffect(() => {
+        const loadMetadataAndUser = async () => {
+            try {
+                const [metaRes, meRes] = await Promise.allSettled([
+                    api.get('/students/metadata'),
+                    api.get('/users/me')
+                ]);
+
+                if (metaRes.status === 'fulfilled' && metaRes.value.data) {
+                    const idMap = {};
+                    const codeMap = {};
+                    if (metaRes.value.data.collegeIds) {
+                        Object.entries(metaRes.value.data.collegeIds).forEach(([name, id]) => {
+                            idMap[id] = name;
+                        });
+                    }
+                    if (metaRes.value.data.collegeCodes) {
+                        Object.entries(metaRes.value.data.collegeCodes).forEach(([name, code]) => {
+                            codeMap[String(code).toUpperCase()] = name;
+                        });
+                    }
+                    setCollegeNamesMap(idMap);
+                    setCollegeCodesMap(codeMap);
+                }
+
+                if (meRes.status === 'fulfilled' && meRes.value.data) {
+                    setUserData((prev) => {
+                        const updated = { ...prev, ...meRes.value.data };
+                        localStorage.setItem('user', JSON.stringify(updated));
+                        return updated;
+                    });
+                }
+            } catch (err) {
+                console.error('Error fetching profile metadata:', err);
+            }
+        };
+
+        loadMetadataAndUser();
+    }, []);
+
+    const getCollegeDisplayName = (val) => {
+        if (!val && val !== 0) return '';
+        if (collegeNamesMap[val]) return collegeNamesMap[val];
+        const upper = String(val).toUpperCase();
+        if (collegeCodesMap[upper]) return collegeCodesMap[upper];
+        if (CANONICAL_COLLEGES[val] || CANONICAL_COLLEGES[upper]) {
+            return CANONICAL_COLLEGES[val] || CANONICAL_COLLEGES[upper];
+        }
+        return String(val);
+    };
 
     const handlePasswordChange = async (e) => {
         e.preventDefault();
@@ -28,7 +100,7 @@ const UserProfile = () => {
         }
 
         try {
-            await api.put(`/users/${user._id}`, { password });
+            await api.put(`/users/${userData._id}`, { password });
             setMessage("Password updated successfully!");
             setPassword('');
             setConfirmPassword('');
@@ -58,29 +130,33 @@ const UserProfile = () => {
                         <div className="absolute -top-16 left-8">
                             <div className="w-32 h-32 rounded-full p-1 shadow-lg" style={{ backgroundColor: 'var(--surface)' }}>
                                 <div className="w-full h-full rounded-full flex items-center justify-center text-5xl font-bold" style={{ backgroundColor: 'var(--primary-light)', color: 'var(--primary)' }}>
-                                    {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
+                                    {userData.name ? userData.name.charAt(0).toUpperCase() : 'U'}
                                 </div>
                             </div>
                         </div>
 
                         <div className="pt-16 sm:pt-4 sm:pl-44 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-6 text-center sm:text-left">
                             <div>
-                                <h2 className="text-3xl font-bold text-gray-900">{user.name}</h2>
-                                <p className="text-lg text-gray-500 font-medium">@{user.username}</p>
-                                <div className="mt-4 flex gap-3">
+                                <h2 className="text-3xl font-bold text-gray-900">{userData.name}</h2>
+                                <p className="text-lg text-gray-500 font-medium">@{userData.username}</p>
+                                <div className="mt-4 flex flex-wrap gap-3">
                                     <span className="px-4 py-1.5 bg-blue-50 text-blue-700 rounded-full text-sm font-bold uppercase tracking-wide border border-blue-100 shadow-sm">
-                                        {user.role}
+                                        {userData.role}
                                     </span>
-                                    {user.college && (
+                                    {userData.colleges && userData.colleges.length > 1 ? (
                                         <span className="px-4 py-1.5 bg-gray-100 text-gray-700 rounded-full text-sm font-medium border border-gray-200">
-                                            {user.college}
+                                            {userData.colleges.length} Colleges
                                         </span>
-                                    )}
+                                    ) : userData.college ? (
+                                        <span className="px-4 py-1.5 bg-gray-100 text-gray-700 rounded-full text-sm font-medium border border-gray-200">
+                                            {getCollegeDisplayName(userData.college)}
+                                        </span>
+                                    ) : null}
                                 </div>
                             </div>
 
                             {/* Update Password Button */}
-                            {!user.employeeId ? (
+                            {!userData.employeeId ? (
                                 <button
                                     onClick={() => setShowPasswordModal(true)}
                                     className="flex items-center gap-2 bg-gray-900 hover:bg-gray-800 text-white px-6 py-3 rounded-xl font-bold transition-all transform hover:scale-105 shadow-lg"
@@ -96,16 +172,6 @@ const UserProfile = () => {
                                 </div>
                             )}
                         </div>
-
-                        {user.employeeId && (
-                            <div className="mt-8 p-4 bg-yellow-50 border border-yellow-100 rounded-xl flex items-start gap-3">
-                                <svg className="w-6 h-6 text-yellow-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                                <p className="text-sm text-yellow-800 leading-relaxed">
-                                    Your account is securely linked to your Employee Profile (ID: <span className="font-mono font-bold">{user.employeeId}</span>).
-                                    To update your password, please contact the HR department or System Administrator to update your main Employee Database record.
-                                </p>
-                            </div>
-                        )}
                     </div>
                 </div>
 
@@ -121,15 +187,15 @@ const UserProfile = () => {
                         <div className="space-y-6">
                             <div>
                                 <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2.5">Permitted Colleges</h4>
-                                {user.role === 'superadmin' ? (
+                                {userData.role === 'superadmin' ? (
                                     <span className="inline-block px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg border border-blue-100">
                                         All Colleges (Super Admin)
                                     </span>
-                                ) : user.colleges && user.colleges.length > 0 ? (
+                                ) : userData.colleges && userData.colleges.length > 0 ? (
                                     <div className="flex flex-wrap gap-2">
-                                        {user.colleges.map((col, idx) => (
+                                        {userData.colleges.map((col, idx) => (
                                             <span key={idx} className="px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg border border-gray-200">
-                                                {col}
+                                                {getCollegeDisplayName(col)}
                                             </span>
                                         ))}
                                     </div>
@@ -140,14 +206,14 @@ const UserProfile = () => {
 
                             <div>
                                 <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2.5">Permitted Courses</h4>
-                                {user.role === 'superadmin' ? (
+                                {userData.role === 'superadmin' ? (
                                     <span className="inline-block px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg border border-blue-100">
                                         All Courses (Super Admin)
                                     </span>
-                                ) : user.courses && user.courses.length > 0 ? (
+                                ) : userData.courses && userData.courses.length > 0 ? (
                                     <div className="flex flex-wrap gap-2">
-                                        {user.courses.map((course, idx) => (
-                                            <span key={idx} className="px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg border border-gray-200">
+                                        {userData.courses.map((course, idx) => (
+                                            <span key={idx} title={course} className="px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg border border-gray-200">
                                                 {course.includes('|') ? course.split('|')[1] : course}
                                             </span>
                                         ))}
@@ -161,7 +227,7 @@ const UserProfile = () => {
                         {/* Right: Modules */}
                         <div>
                             <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2.5">Authorized Modules / Pages</h4>
-                            {user.role === 'superadmin' || user.role === 'admin' ? (
+                            {userData.role === 'superadmin' || userData.role === 'admin' ? (
                                 <div className="p-4 bg-blue-50 text-blue-800 text-xs rounded-xl border border-blue-100 leading-relaxed font-semibold">
                                     Full Administrator Privilege – access to all features and modules is enabled.
                                 </div>
@@ -187,7 +253,7 @@ const UserProfile = () => {
                                         { name: 'User Management', path: '/user-management' },
                                         { name: 'Permissions', path: '/permissions' }
                                     ].map((page, idx) => {
-                                        const hasPermission = (user.permissions || []).includes(page.path);
+                                        const hasPermission = (userData.permissions || []).includes(page.path);
                                         return (
                                             <div key={idx} className={`flex items-center gap-2 p-2 rounded-xl border text-[11px] font-semibold ${hasPermission ? 'bg-emerald-50/50 text-emerald-800 border-emerald-100' : 'bg-gray-50/50 text-gray-400 border-gray-100 opacity-60'}`}>
                                                 {hasPermission ? (
