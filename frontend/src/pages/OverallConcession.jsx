@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import api from '../lib/api';
 import Sidebar from './Sidebar';
-import { Search, Filter, Trash2, Plus, User, Award, ShieldAlert, Check, Eye, Clock, CheckCircle, XCircle, Send, X, Pencil, Save, BookOpen, Printer, ChevronDown, ChevronUp, LayoutGrid, MessageSquare, Download, FileSpreadsheet, FileText } from 'lucide-react';
+import { Search, Filter, Trash2, Plus, User, Award, ShieldAlert, Check, Eye, Clock, CheckCircle, XCircle, Ban, Send, X, Pencil, Save, BookOpen, Printer, ChevronDown, ChevronUp, LayoutGrid, MessageSquare, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { printHtmlDocument } from '../utils/printService';
 
@@ -35,8 +35,8 @@ const mergeRequestsByStudent = (list) => {
     const merged = [];
     groups.forEach((items) => {
         const sorted = [...items].sort(compareRequestsNewestFirst);
-        const nonRejected = sorted.filter((r) => r.status !== 'REJECTED');
-        const pool = nonRejected.length > 0 ? nonRejected : sorted;
+        const nonInactive = sorted.filter((r) => r.status !== 'REJECTED' && r.status !== 'CANCELLED');
+        const pool = nonInactive.length > 0 ? nonInactive : sorted;
         const pending = pool.filter((r) => r.status === 'PENDING');
         const primary = pending[0] || pool[0];
 
@@ -77,9 +77,10 @@ const mergeRequestsByStudent = (list) => {
 
 const StatusBadge = ({ status }) => {
     const map = {
-        PENDING:  { cls: 'bg-amber-50 text-amber-700 border-amber-200',   icon: <Clock size={11} />,        label: 'Pending'  },
-        APPROVED: { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: <CheckCircle size={11} />, label: 'Approved' },
-        REJECTED: { cls: 'bg-rose-50 text-rose-700 border-rose-200',      icon: <XCircle size={11} />,      label: 'Rejected' }
+        PENDING:   { cls: 'bg-amber-50 text-amber-700 border-amber-200',       icon: <Clock size={11} />,        label: 'Pending'   },
+        APPROVED:  { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: <CheckCircle size={11} />, label: 'Approved'  },
+        REJECTED:  { cls: 'bg-rose-50 text-rose-700 border-rose-200',          icon: <XCircle size={11} />,      label: 'Rejected'  },
+        CANCELLED: { cls: 'bg-slate-100 text-slate-700 border-slate-300',      icon: <Ban size={11} />,          label: 'Cancelled' }
     };
     const { cls, icon, label } = map[status] || map.PENDING;
     return (
@@ -3048,10 +3049,10 @@ const OverallConcession = () => {
                                         </div>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 shrink-0 pb-0.5">
-                                        {['PENDING', 'APPROVED', 'REJECTED', ''].map(s => (
+                                        {['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', ''].map(s => (
                                             <button key={s || 'ALL'} type="button" onClick={() => setReqStatusFilter(s)}
                                                 className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${reqStatusFilter === s ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300 hover:border-blue-400'}`}>
-                                                {s || 'All'}
+                                                {s ? s.charAt(0) + s.slice(1).toLowerCase() : 'All'}
                                             </button>
                                         ))}
                                     </div>
@@ -3176,7 +3177,14 @@ const OverallConcession = () => {
                                                             <div className="text-[10px] text-slate-500">{req.course} — {req.branch}</div>
                                                         </td>
                                                         <td className="px-4 py-3">
-                                                            <div className="font-bold text-slate-900">{req.studentName}</div>
+                                                            <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                                                <span>{req.studentName}</span>
+                                                                {req.studentStatus && /cancel/i.test(req.studentStatus) && (
+                                                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200">
+                                                                        Cancelled
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                             <div className="text-[10px] text-slate-500">Adm: {req.admissionNumber}{req.pinNo ? ` · Pin: ${req.pinNo}` : ''}</div>
                                                         </td>
                                                         <td className="px-4 py-3 font-semibold text-slate-800">{req.batch}</td>
@@ -3198,19 +3206,19 @@ const OverallConcession = () => {
                                                             </div>
                                                         </td>
                                                         <td className="px-4 py-3 text-slate-700">
-                                                            {req.status === 'PENDING' ? (
+                                                            {(req.approvedByName || req.approvedBy) && req.status !== 'PENDING' ? (
+                                                                <>
+                                                                    <div className="font-semibold text-slate-800">{req.approvedByName || req.approvedBy}</div>
+                                                                    <div className="text-[10px] text-slate-400 mt-0.5">
+                                                                        {new Date(req.updatedAt || req.createdAt).toLocaleString('en-IN', {
+                                                                            day: '2-digit', month: 'short', year: 'numeric',
+                                                                            hour: '2-digit', minute: '2-digit', hour12: true
+                                                                        })}
+                                                                    </div>
+                                                                </>
+                                                            ) : (
                                                                 <span className="text-slate-400 italic font-medium">—</span>
-                                                             ) : (
-                                                                 <>
-                                                                     <div className="font-semibold text-slate-800">{req.approvedByName || req.approvedBy || 'System'}</div>
-                                                                     <div className="text-[10px] text-slate-400 mt-0.5">
-                                                                         {new Date(req.updatedAt || req.createdAt).toLocaleString('en-IN', {
-                                                                             day: '2-digit', month: 'short', year: 'numeric',
-                                                                             hour: '2-digit', minute: '2-digit', hour12: true
-                                                                         })}
-                                                                     </div>
-                                                                 </>
-                                                             )}
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3 text-center font-bold text-slate-800">
                                                             {req.concessions?.length || 0}
@@ -3580,6 +3588,11 @@ const OverallConcession = () => {
                                                         <p className="text-[10px] text-rose-600 mt-0.5">
                                                             Rejected by <b>{req.approvedByName || req.approvedBy}</b>
                                                             {req.rejectionReason && <> — "{req.rejectionReason}"</>}
+                                                        </p>
+                                                    )}
+                                                    {req.status === 'CANCELLED' && (
+                                                        <p className="text-[10px] text-slate-600 mt-0.5">
+                                                            Cancelled {req.studentStatus ? <>— Student admission is <b className="text-rose-600">{req.studentStatus}</b></> : ''}
                                                         </p>
                                                     )}
                                                 </div>

@@ -103,8 +103,16 @@ const getOverallConcessions = async (req, res) => {
             concessionMap[id] = [];
         });
 
+        const studentStatusByAdm = {};
+        students.forEach(s => {
+            studentStatusByAdm[s.admission_number] = s.student_status || '';
+        });
+
         const processedStudents = new Set();
         approvedRequests.forEach(req => {
+            const stStatus = studentStatusByAdm[req.admissionNumber];
+            if (stStatus && /cancel/i.test(stStatus)) return; // Skip concessions for admission-cancelled students
+
             if (!processedStudents.has(req.admissionNumber)) {
                 processedStudents.add(req.admissionNumber);
                 const fees = req.concessions || [];
@@ -376,10 +384,13 @@ const saveOverallConcession = async (req, res) => {
 
         // Fetch student's actual parameters from SQL database to resolve any misconfigurations
         const [studentRows] = await db.query(
-            'SELECT college, course, branch, batch, stud_type, student_name, pin_no FROM students WHERE admission_number = ?',
+            'SELECT college, course, branch, batch, stud_type, student_name, pin_no, student_status FROM students WHERE admission_number = ?',
             [admissionNumber]
         );
         const sqlStudent = studentRows[0];
+        if (sqlStudent && sqlStudent.student_status && /cancel/i.test(sqlStudent.student_status)) {
+            return res.status(400).json({ message: 'Cannot save concession: Student admission is cancelled' });
+        }
         const resolvedCollege = sqlStudent?.college || college;
         const resolvedCourse = sqlStudent?.course || course;
         const resolvedBranch = sqlStudent?.branch || branch;
@@ -928,13 +939,16 @@ const submitConcessionRequest = async (req, res) => {
     try {
         // Resolve student quota from SQL (stud_type). Request.category stores this quota.
         const [studentRows] = await db.query(
-            `SELECT admission_number, student_name, pin_no, college, course, branch, batch, stud_type
+            `SELECT admission_number, student_name, pin_no, college, course, branch, batch, stud_type, student_status
              FROM students WHERE admission_number = ?`,
             [admissionNumber]
         );
         const student = studentRows[0];
         if (!student) {
             return res.status(404).json({ message: 'Student not found' });
+        }
+        if (student.student_status && /cancel/i.test(student.student_status)) {
+            return res.status(400).json({ message: 'Cannot submit concession request: Student admission is cancelled' });
         }
 
         const studentQuota = (student.stud_type && String(student.stud_type).trim()) || category || 'Regular';
@@ -1094,10 +1108,31 @@ const submitConcessionRequest = async (req, res) => {
     }
 };
 
+let lastCancelledSync = 0;
+const syncAdmissionCancelledRequests = async () => {
+    const now = Date.now();
+    if (now - lastCancelledSync < 15000) return;
+    lastCancelledSync = now;
+    try {
+        const [cancelledRows] = await db.query("SELECT admission_number FROM students WHERE LOWER(student_status) LIKE '%cancel%'");
+        const cancelledAdms = cancelledRows.map(r => r.admission_number).filter(Boolean);
+        if (cancelledAdms.length > 0) {
+            await OverallConcessionRequest.updateMany(
+                { admissionNumber: { $in: cancelledAdms }, status: { $ne: 'CANCELLED' } },
+                { $set: { status: 'CANCELLED' } }
+            );
+        }
+    } catch (err) {
+        console.error('Error syncing admission cancelled requests:', err.message);
+    }
+};
+
 // @desc    List all concession requests (admin/superadmin only)
 // @route   GET /api/overall-concessions/requests
 const getConcessionRequests = async (req, res) => {
     try {
+        await syncAdmissionCancelledRequests();
+
         const { status, college, collegeId, college_id, course, courseId, course_id, branch, batch, admissionNumber, search, category } = req.query;
         const mongoFilter = {};
         if (status) mongoFilter.status = status.toUpperCase();
@@ -1132,7 +1167,7 @@ const getConcessionRequests = async (req, res) => {
         let studentMap = {};
 
         if (needsSqlScope) {
-            let sqlQuery = `SELECT admission_number, stud_type, college, course, branch, batch, student_name, pin_no
+            let sqlQuery = `SELECT admission_number, stud_type, college, course, branch, batch, student_name, pin_no, student_status
                             FROM students WHERE 1=1`;
             const params = [];
 
@@ -1206,7 +1241,7 @@ const getConcessionRequests = async (req, res) => {
             const admissionNos = [...new Set(requests.map(r => r.admissionNumber).filter(Boolean))];
             if (admissionNos.length > 0) {
                 const [studentRows] = await db.query(
-                    `SELECT id, admission_number, stud_type, college, course, branch, batch, student_name, pin_no
+                    `SELECT id, admission_number, stud_type, college, course, branch, batch, student_name, pin_no, student_status
                      FROM students WHERE admission_number IN (?)`,
                     [admissionNos]
                 );
@@ -1252,6 +1287,11 @@ const getConcessionRequests = async (req, res) => {
 
         const enriched = requests.map(r => {
             const student = studentMap[r.admissionNumber];
+            const isAdmissionCancelled = !!(student?.student_status && /cancel/i.test(student.student_status));
+            const effectiveStatus = isAdmissionCancelled ? 'CANCELLED' : r.status;
+            if (isAdmissionCancelled && r.status !== 'CANCELLED') {
+                OverallConcessionRequest.updateOne({ _id: r._id }, { $set: { status: 'CANCELLED' } }).catch(() => {});
+            }
             const admKey = String(r.admissionNumber || '').trim();
             const studentMerits = meritMap[admKey] || (student ? (meritMap[student.id] || []) : []);
             
@@ -1261,6 +1301,9 @@ const getConcessionRequests = async (req, res) => {
 
             return {
                 ...r,
+                status: effectiveStatus,
+                studentStatus: student?.student_status || '',
+                isAdmissionCancelled,
                 college: student?.college || r.college,
                 course: student?.course || r.course,
                 branch: student?.branch || r.branch,
@@ -1318,7 +1361,12 @@ const getConcessionRequests = async (req, res) => {
             referenceName: referenceMap[String(r.admissionNumber || '').trim()] || ''
         }));
 
-        res.json(withReference);
+        let finalRequests = withReference;
+        if (status) {
+            finalRequests = finalRequests.filter(r => String(r.status).toUpperCase() === status.toUpperCase());
+        }
+
+        res.json(finalRequests);
     } catch (error) {
         console.error('Error fetching concession requests:', error);
         res.status(500).json({ message: 'Server Error', error: error.message });
@@ -1339,11 +1387,16 @@ const approveConcessionRequest = async (req, res) => {
         // Prefer live student quota (students.stud_type → CONV/MANG/SPOT).
         // Request.category is the quota snapshot; never confuse with student_status.
         const [studentRows] = await db.query(
-            `SELECT admission_number, student_name, college, course, branch, batch, current_year, current_semester, stud_type
+            `SELECT admission_number, student_name, college, course, branch, batch, current_year, current_semester, stud_type, student_status
              FROM students WHERE admission_number = ?`,
             [admissionNumber]
         );
         const student = studentRows[0] || null;
+        if (student && student.student_status && /cancel/i.test(student.student_status)) {
+            request.status = 'CANCELLED';
+            await request.save();
+            return res.status(400).json({ message: 'Cannot approve request: Student admission is cancelled' });
+        }
         const effectiveQuota = student?.stud_type || category || 'Regular';
         const effectiveCollege = student?.college || college;
         const effectiveCourse = student?.course || course;
