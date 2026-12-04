@@ -319,28 +319,51 @@ const DueReports = () => {
         setAvailableYears([]);
     };
 
+    const getMaxYearsForCourseAndBranches = (college, course, selectedBranches = []) => {
+        if (!college || !course) return 0;
+        const courseData = metadata?.[college]?.[course];
+        let maxYears = Number(courseData?.total_years || courseYears[course] || 0);
+
+        if (courseData?.branchDetails) {
+            if (Array.isArray(selectedBranches) && selectedBranches.length > 0) {
+                const branchYears = selectedBranches
+                    .map(b => Number(courseData.branchDetails[b]?.total_years || 0))
+                    .filter(y => y > 0);
+                if (branchYears.length > 0) {
+                    maxYears = Math.max(...branchYears);
+                }
+            } else {
+                const allBranchYears = Object.values(courseData.branchDetails)
+                    .map(bd => Number(bd?.total_years || 0))
+                    .filter(y => y > 0);
+                if (allBranchYears.length > 0) {
+                    maxYears = Math.max(maxYears, ...allBranchYears);
+                }
+            }
+        }
+        return maxYears > 0 ? Math.min(maxYears, 10) : 0;
+    };
+
+    const buildYearOptions = (maxYears) => {
+        const count = maxYears > 0 ? maxYears : 4;
+        const years = [];
+        for (let i = 1; i <= count; i++) {
+            const suffix = i === 1 ? 'st' : i === 2 ? 'nd' : i === 3 ? 'rd' : 'th';
+            years.push(`${i}${suffix} Year`);
+        }
+        return years;
+    };
+
     const handleCourseChange = (e) => {
         const course = e.target.value;
         const newFilters = { ...filters, course, branch: [], quota: [], year: '' };
 
         if (course && filters.college) {
-            const courseData = metadata[filters.college][course];
+            const courseData = metadata[filters.college]?.[course];
             setBranches(courseData?.branches || []);
-            
-            // Populate available years from courseYears metadata
-            let years = [];
-            if (courseYears[course]) {
-                const duration = courseYears[course];
-                if (typeof duration === 'number') {
-                    for (let i = 1; i <= duration; i++) {
-                        const suffix = i === 1 ? 'st' : i === 2 ? 'nd' : i === 3 ? 'rd' : 'th';
-                        years.push(`${i}${suffix} Year`);
-                    }
-                }
-            }
-            if (years.length === 0) {
-                years = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
-            }
+
+            const maxYears = getMaxYearsForCourseAndBranches(filters.college, course, []);
+            const years = buildYearOptions(maxYears);
             setAvailableYears(years);
             if (reportMode !== 'batch') {
                 newFilters.year = years[0];
@@ -348,6 +371,19 @@ const DueReports = () => {
         } else {
             setBranches([]);
             setAvailableYears([]);
+        }
+        setFilters(newFilters);
+    };
+
+    const handleBranchChange = (selectedBranches) => {
+        const newFilters = { ...filters, branch: selectedBranches };
+        if (filters.college && filters.course) {
+            const maxYears = getMaxYearsForCourseAndBranches(filters.college, filters.course, selectedBranches);
+            const years = buildYearOptions(maxYears);
+            setAvailableYears(years);
+            if (reportMode !== 'batch' && !years.includes(filters.year)) {
+                newFilters.year = years[0] || '';
+            }
         }
         setFilters(newFilters);
     };
@@ -1687,7 +1723,10 @@ const DueReports = () => {
     const batchYearsList = React.useMemo(() => {
         if (reportMode !== 'batch') return [];
         let maxYear = 4;
-        if (filters.course && courseYears[filters.course]) {
+        const resolvedMax = getMaxYearsForCourseAndBranches(filters.college, filters.course, filters.branch);
+        if (resolvedMax > 0) {
+            maxYear = resolvedMax;
+        } else if (filters.course && courseYears[filters.course]) {
             maxYear = Number(courseYears[filters.course]) || 4;
         } else if (filteredData && filteredData.length > 0) {
             let maxFound = 1;
@@ -1708,7 +1747,7 @@ const DueReports = () => {
             years.push(i);
         }
         return years;
-    }, [reportMode, filters.course, courseYears, filteredData]);
+    }, [reportMode, filters.college, filters.course, filters.branch, metadata, courseYears, filteredData]);
 
     const batchYearDueTotals = React.useMemo(() => {
         if (reportMode !== 'batch') return {};
@@ -2103,7 +2142,7 @@ const DueReports = () => {
                                     label="Branch"
                                     options={branches}
                                     selectedValues={filters.branch}
-                                    onChange={val => setFilters({ ...filters, branch: val })}
+                                    onChange={handleBranchChange}
                                     disabled={!filters.course}
                                 />
                                 {reportMode !== 'batch' && (
