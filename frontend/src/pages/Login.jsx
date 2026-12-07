@@ -5,16 +5,26 @@ import { getPostLoginRoute, persistAuthSession, isAuthenticated, getStoredUser }
 import { User, Lock, Loader, Eye, EyeOff } from 'lucide-react';
 
 const Login = () => {
+    const location = useLocation();
+    const prefill = location.state?.prefill;
     const [formData, setFormData] = useState({
-        username: '',
-        password: '',
+        username: prefill?.username || '',
+        password: prefill?.password || '',
     });
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     const [isSSOLoading, setIsSSOLoading] = useState(() => Boolean(new URLSearchParams(window.location.search).get('token')));
     const [showPassword, setShowPassword] = useState(false);
     const navigate = useNavigate();
-    const location = useLocation();
+
+    useEffect(() => {
+        if (location.state?.prefill) {
+            setFormData({
+                username: location.state.prefill.username || '',
+                password: location.state.prefill.password || '',
+            });
+        }
+    }, [location.state]);
 
     // Forgot Password States
     const [showForgotModal, setShowForgotModal] = useState(false);

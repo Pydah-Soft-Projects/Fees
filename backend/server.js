@@ -10,7 +10,8 @@ if (!Module.globalPaths.includes(backendNodeModules)) {
 const express = require('express');
 const dotenv = require('dotenv');
 
-dotenv.config();
+const envFile = process.env.ENV_FILE || '.env';
+dotenv.config({ path: path.resolve(__dirname, envFile) });
 
 const cors = require('cors');
 const connectDB = require('./config/db');

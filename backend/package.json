@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "start:demo": "node -e \"process.env.ENV_FILE='.env.demo'; require('./server.js')\"",
+    "dev": "nodemon server.js",
+    "dev:demo": "nodemon -e js,json --exec \"node -e \\\"process.env.ENV_FILE='.env.demo'; require('./server.js')\\\"\"",
+    "seed:demo": "node scripts/seedDemo.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.556.0",

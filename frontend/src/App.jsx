@@ -3,6 +3,7 @@ import { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
+import DemoCredentials from './pages/DemoCredentials';
 import About from './pages/About';
 import Dashboard from './pages/Dashboard';
 import FeeConfiguration from './pages/FeeConfiguration';
@@ -142,6 +143,7 @@ function App() {
           <Route path="/about" element={<About />} />
           <Route path="/docs" element={<Navigate to="/about" replace />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/demo-credentials" element={<DemoCredentials />} />
           <Route path="/public/verify-receipt/:receiptNumber" element={<VerifyReceipt />} />
 
           {/* Protected Routes */}
