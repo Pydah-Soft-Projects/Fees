@@ -1785,13 +1785,17 @@ const saveBulkData = async (req, res) => {
                     }
 
                     // 1. Mark for Deletion (Batched)
-                    // CRITICAL FIX: Only delete previous payment receipts (DEBIT).
-                    // NEVER delete or touch Concession / Scholarship / Proceeding transactions (CREDIT)!
+                    // CRITICAL FIX: Only delete previous bulk-uploaded payment receipts (DEBIT).
+                    // NEVER delete Cashier-collected receipts or Concession / Scholarship / Proceeding transactions (CREDIT)!
                     targetsToDelete.push({
                         studentId: { $in: idsToPurge },
                         feeHead: p.headId,
                         transactionType: 'DEBIT',
-                        studentYear: { $in: [sYear, nYear, String(nYear), Number(sYear)] }
+                        studentYear: { $in: [sYear, nYear, String(nYear), Number(sYear)] },
+                        $or: [
+                            { collectedByName: 'System Bulk Upload' },
+                            { remarks: /^Bulk Payment|^Bulk Upload/i }
+                        ]
                     });
 
                     // 2. Insert New Record with Target Amount
