@@ -77,6 +77,86 @@ const groupScholarshipsByYear = (scholarships = []) => {
     return Object.values(map).sort((a, b) => a.studentYear - b.studentYear);
 };
 
+const extractScopeTokens = (val) => {
+    if (val === null || val === undefined) return [];
+    if (typeof val === 'object') {
+        return [val.name, val.college, val.course, val.code, val.id, val.college_id, val.course_id, val.value, val.label]
+            .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+            .map((v) => String(v).toUpperCase().trim());
+    }
+    const str = String(val).toUpperCase().trim();
+    return str ? [str] : [];
+};
+
+const toScopeList = (raw) => (Array.isArray(raw) ? raw : (raw !== null && raw !== undefined && raw !== '' ? [raw] : []));
+
+const matchesScopedCourse = (courseEntry, collegeCandidates, courseCandidates) => {
+    if (courseEntry === null || courseEntry === undefined) return false;
+    if (typeof courseEntry === 'object') {
+        const collegeParts = [courseEntry.college, courseEntry.college_id, courseEntry.collegeCode]
+            .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+            .map((v) => String(v).toUpperCase().trim());
+        const courseTokens = extractScopeTokens(courseEntry);
+        const collegeOk = collegeParts.length === 0 || collegeParts.some((c) => collegeCandidates.includes(c));
+        return collegeOk && courseTokens.some((t) => courseCandidates.includes(t));
+    }
+    const raw = String(courseEntry).toUpperCase().trim();
+    if (!raw) return false;
+    if (raw.includes('|')) {
+        const [colPart, crsPart] = raw.split('|').map((part) => part.trim());
+        return collegeCandidates.includes(colPart) && courseCandidates.includes(crsPart);
+    }
+    return courseCandidates.includes(raw);
+};
+
+const filterHierarchyByUserScope = (metaData, user) => {
+    const hierarchy = metaData?.hierarchy || {};
+    const rawColleges = toScopeList(user?.colleges);
+    const rawCourses = toScopeList(user?.courses);
+    const userCollegesSet = new Set(rawColleges.flatMap(extractScopeTokens));
+    if (user?.role === 'superadmin' || (userCollegesSet.size === 0 && rawCourses.length === 0)) {
+        return hierarchy;
+    }
+    const filteredHierarchy = {};
+    const collegeIds = metaData?.collegeIds || {};
+    const collegeCodes = metaData?.collegeCodes || {};
+    const courseIds = metaData?.courseIds || {};
+
+    Object.entries(hierarchy).forEach(([collegeName, courseMap]) => {
+        const collegeId = collegeIds[collegeName] ?? Object.values(courseMap || {})[0]?.college_id;
+        const collegeCode = collegeCodes[collegeName];
+        const collegeCandidates = [collegeName, collegeId, collegeCode]
+            .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+            .map((v) => String(v).toUpperCase().trim());
+
+        if (userCollegesSet.size > 0 && !collegeCandidates.some((c) => userCollegesSet.has(c))) {
+            return;
+        }
+
+        const filteredCourses = {};
+        Object.entries(courseMap || {}).forEach(([courseName, branchObj]) => {
+            if (rawCourses.length === 0) {
+                filteredCourses[courseName] = branchObj;
+                return;
+            }
+            const courseId = branchObj?.course_id ?? branchObj?.id ?? courseIds[`${collegeName}|${courseName}`];
+            const courseCandidates = [courseName, branchObj?.code, courseId]
+                .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                .map((v) => String(v).toUpperCase().trim());
+
+            if (rawCourses.some((entry) => matchesScopedCourse(entry, collegeCandidates, courseCandidates))) {
+                filteredCourses[courseName] = branchObj;
+            }
+        });
+
+        if (Object.keys(filteredCourses).length > 0) {
+            filteredHierarchy[collegeName] = filteredCourses;
+        }
+    });
+
+    return filteredHierarchy;
+};
+
 export default function ProceedingsAnalytics() {
     const user = getStoredUser();
     const role = user?.role;
@@ -139,23 +219,7 @@ export default function ProceedingsAnalytics() {
                     api.get('/proceedings').catch(() => ({ data: [] }))
                 ]);
 
-                let finalHierarchy = metaRes.data.hierarchy || {};
-                const userColleges = (user?.colleges || []).map(c => c.toUpperCase().trim());
-                const userCourses = (user?.courses || []).map(c => c.toUpperCase().trim());
-
-                if (user?.role !== 'superadmin' && (userColleges.length > 0 || userCourses.length > 0)) {
-                    const fh = {};
-                    Object.entries(finalHierarchy).forEach(([cn, cm]) => {
-                        if (userColleges.length > 0 && !userColleges.includes(cn.toUpperCase().trim())) return;
-                        const fc = {};
-                        Object.entries(cm).forEach(([courseName, branchObj]) => {
-                            const ms = `${cn}|${courseName}`.toUpperCase().trim();
-                            if (userCourses.length === 0 || userCourses.includes(ms)) fc[courseName] = branchObj;
-                        });
-                        if (Object.keys(fc).length > 0) fh[cn] = fc;
-                    });
-                    finalHierarchy = fh;
-                }
+                const finalHierarchy = filterHierarchyByUserScope(metaRes.data, user);
                 setMetadata({ ...metaRes.data, hierarchy: finalHierarchy });
                 setProceedingsList(procRes.data || []);
 
@@ -495,7 +559,7 @@ export default function ProceedingsAnalytics() {
         if (rawStudents.length > 0) {
             const categoryMap = {};
             rawStudents.forEach(s => {
-                const cat = (s.caste || s.casteCategory || 'OC').toUpperCase().trim();
+                const cat = String(s.caste || s.casteCategory || 'OC').toUpperCase().trim();
                 if (!categoryMap[cat]) {
                     categoryMap[cat] = { category: cat, applied: 0, approved: 0, released: 0, rejected: 0, releasedAmount: 0 };
                 }
@@ -582,8 +646,9 @@ export default function ProceedingsAnalytics() {
             const label = `${m.key} ${m.year}`;
             const matching = (proceedingsList || []).filter(p => {
                 if (analyticsFilters.college && p.college && p.college !== 'Multiple') {
-                    if (p.college.toUpperCase() !== analyticsFilters.college.toUpperCase()) {
-                        if (!Array.isArray(p.colleges) || !p.colleges.some(c => c.toUpperCase() === analyticsFilters.college.toUpperCase())) {
+                    const targetCollege = String(analyticsFilters.college).toUpperCase();
+                    if (String(p.college).toUpperCase() !== targetCollege) {
+                        if (!Array.isArray(p.colleges) || !p.colleges.some(c => String(c || '').toUpperCase() === targetCollege)) {
                             return false;
                         }
                     }
