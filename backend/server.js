@@ -106,6 +106,9 @@ app.use('/api/sync', require('./routes/syncRoutes'));
 // Public receipt verification endpoint (NO auth/JWT required)
 app.use('/api/public/transactions', require('./routes/publicTransactionRoutes'));
 
+// Pydah Payment Gateway (PPG) order creation & S2S webhook
+app.use('/api/payments', require('./routes/paymentRoutes'));
+
 // Secure Internal Print API (utilizes custom print token authentication)
 app.use('/api/print', require('./routes/print.routes'));
 
