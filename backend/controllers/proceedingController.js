@@ -88,6 +88,27 @@ const validateProceedingAccess = async (proceeding, user) => {
     return true;
 };
 
+/**
+ * Resolves user.courses (which may store codes like "COLLEGE_CODE|COURSE_CODE",
+ * IDs, or names) into canonical { college, course } pairs matching Proceeding docs.
+ * Returns null when the user has no course restrictions.
+ */
+const resolveUserCoursePairs = async (user) => {
+    const allowedCourseIds = await courseScope.resolveAllowedCourseIds(user);
+    if (allowedCourseIds === null) return null;
+
+    const allCourses = await courseScope.getCanonicalCourses();
+    const pairs = [];
+    for (const c of allCourses) {
+        if (!allowedCourseIds.has(c.id)) continue;
+        const courseNames = c.allNames?.length ? c.allNames : [c.name].filter(Boolean);
+        for (const courseName of courseNames) {
+            pairs.push({ college: c.college_name, course: courseName });
+        }
+    }
+    return pairs;
+};
+
 /** Derive real college/course/batch lists from mapped students (for Multiple headers). */
 const enrichProceedingScopeFields = async (proceedingLike) => {
     const obj = proceedingLike?.toObject ? proceedingLike.toObject() : { ...proceedingLike };
@@ -548,13 +569,7 @@ const getProceedings = async (req, res) => {
 
         // Scope: include "Multiple" headers (multi course/batch/college), then post-filter by student access
         const allowedColleges = await collegeScope.getUserCollegeNames(req.user);
-        const allowedCourses = req.user.courses?.length > 0 ? req.user.courses : null;
-        const pairs = (allowedCourses || [])
-            .map((ac) => {
-                const p = String(ac).split('|');
-                return p.length === 2 ? { college: p[0], course: p[1] } : null;
-            })
-            .filter(Boolean);
+        const pairs = await resolveUserCoursePairs(req.user);
 
         if (allowedColleges) {
             if (requestedCollege && requestedCollege !== 'Multiple' && !allowedColleges.includes(requestedCollege)) {
@@ -568,7 +583,7 @@ const getProceedings = async (req, res) => {
             andClauses.push({ college: { $in: [requestedCollege, 'Multiple'] } });
         }
 
-        if (pairs.length > 0) {
+        if (pairs !== null) {
             if (requestedCourse) {
                 const matchingPairs = pairs.filter((p) =>
                     p.course === requestedCourse
@@ -583,7 +598,11 @@ const getProceedings = async (req, res) => {
                 });
             } else {
                 andClauses.push({
-                    $or: [...pairs, { college: 'Multiple' }, { course: 'Multiple' }]
+                    $or: [
+                        ...(pairs.length > 0 ? pairs : [{ college: '__none__', course: '__none__' }]),
+                        { college: 'Multiple' },
+                        { course: 'Multiple' }
+                    ]
                 });
             }
         } else if (requestedCourse) {
@@ -698,21 +717,13 @@ const getPendingAutoTxnAlert = async (req, res) => {
         if (allowedColleges) {
             query.college = { $in: [...allowedColleges, 'Multiple'] };
         }
-        const allowedCourses = req.user.courses?.length > 0 ? req.user.courses : null;
-        if (allowedCourses) {
-            const pairs = allowedCourses
-                .map((ac) => {
-                    const p = ac.split('|');
-                    return p.length === 2 ? { college: p[0], course: p[1] } : null;
-                })
-                .filter(Boolean);
-            if (pairs.length > 0) {
-                query.$or = [
-                    ...pairs,
-                    { college: 'Multiple' },
-                    { course: 'Multiple' }
-                ];
-            }
+        const pairs = await resolveUserCoursePairs(req.user);
+        if (pairs !== null) {
+            query.$or = [
+                ...(pairs.length > 0 ? pairs : [{ college: '__none__', course: '__none__' }]),
+                { college: 'Multiple' },
+                { course: 'Multiple' }
+            ];
         }
 
         const proceedings = await Proceeding.find(query).select('_id college course').lean();
