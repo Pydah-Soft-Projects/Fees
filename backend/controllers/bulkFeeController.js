@@ -219,7 +219,9 @@ const processBulkUpload = async (req, res) => {
             'CAUT': 'CAUTION',
             'CAUTION': 'CAUTION',
             'MISC': 'MISCELLANEOUS',
-            'MISCEE': 'MISCELLANEOUS'
+            'MISCEE': 'MISCELLANEOUS',
+            'DTB': 'TB001',
+            'DTBFEE': 'TB001'
         };
 
         const matchFeeHeadByText = (rawText) => {
