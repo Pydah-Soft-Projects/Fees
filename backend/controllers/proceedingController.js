@@ -109,6 +109,16 @@ const resolveUserCoursePairs = async (user) => {
     return pairs;
 };
 
+const isCoursePairPermitted = (pairs, collegeVal, courseVal) => {
+    if (pairs === null) return true;
+    const normCol = courseScope.normalizeString(collegeVal);
+    const normCrs = courseScope.normalizeString(courseVal);
+    return pairs.some((p) =>
+        courseScope.normalizeString(p.college) === normCol
+        && courseScope.normalizeString(p.course) === normCrs
+    );
+};
+
 /** Derive real college/course/batch lists from mapped students (for Multiple headers). */
 const enrichProceedingScopeFields = async (proceedingLike) => {
     const obj = proceedingLike?.toObject ? proceedingLike.toObject() : { ...proceedingLike };
@@ -805,7 +815,7 @@ const createProceeding = async (req, res) => {
         }
 
         const allowedColleges = await collegeScope.getUserCollegeNames(req.user);
-        const allowedCourses = req.user.courses?.length > 0 ? req.user.courses : null;
+        const allowedCoursePairs = await resolveUserCoursePairs(req.user);
 
         // Validate access against each student's own college/course (Excel may mix courses/batches)
         for (const s of students) {
@@ -816,7 +826,7 @@ const createProceeding = async (req, res) => {
                     message: `Forbidden: No permission for college: ${studCollege} (student ${s.admissionNumber || s.studentId || ''})`
                 });
             }
-            if (allowedCourses && !allowedCourses.includes(`${studCollege}|${studCourse}`)) {
+            if (!isCoursePairPermitted(allowedCoursePairs, studCollege, studCourse)) {
                 return res.status(403).json({
                     message: `Forbidden: No permission for course: ${studCollege} / ${studCourse} (student ${s.admissionNumber || s.studentId || ''})`
                 });
@@ -972,7 +982,7 @@ const updateProceeding = async (req, res) => {
         const nextCollege = req.body.college || proceeding.college;
         const nextCourse = req.body.course || proceeding.course;
         const allowedColleges = await collegeScope.getUserCollegeNames(req.user);
-        const allowedCourses = req.user.courses?.length > 0 ? req.user.courses : null;
+        const allowedCoursePairs = await resolveUserCoursePairs(req.user);
 
         // Multi-scope headers: access is validated via mapped/incoming students, not the "Multiple" sentinel
         if (nextCollege === 'Multiple' || nextCourse === 'Multiple') {
@@ -984,7 +994,7 @@ const updateProceeding = async (req, res) => {
                 const studCollege = resolveStudentScopeValue(s.college, nextCollege);
                 const studCourse = resolveStudentScopeValue(s.course, nextCourse);
                 if (allowedColleges && studCollege && !allowedColleges.includes(studCollege)) return true;
-                if (allowedCourses && studCollege && studCourse && !allowedCourses.includes(`${studCollege}|${studCourse}`)) return true;
+                if (studCollege && studCourse && !isCoursePairPermitted(allowedCoursePairs, studCollege, studCourse)) return true;
                 return false;
             });
             if (denied) {
@@ -996,7 +1006,7 @@ const updateProceeding = async (req, res) => {
             if (allowedColleges && !allowedColleges.includes(nextCollege)) {
                 return res.status(403).json({ message: `Forbidden: No permission for college: ${nextCollege}` });
             }
-            if (allowedCourses && !allowedCourses.includes(`${nextCollege}|${nextCourse}`)) {
+            if (!isCoursePairPermitted(allowedCoursePairs, nextCollege, nextCourse)) {
                 return res.status(403).json({ message: `Forbidden: No permission for course: ${nextCourse}` });
             }
         }
@@ -1658,12 +1668,9 @@ const getScholarshipAnalytics = async (req, res) => {
             return res.status(403).json({ message: 'Access denied for this college' });
         }
 
-        const allowedCourses = req.user?.courses?.length > 0 ? req.user.courses : null;
-        if (college && course && allowedCourses) {
-            const matchString = `${college}|${course}`;
-            if (!allowedCourses.includes(matchString)) {
-                return res.status(403).json({ message: 'Access denied for this course' });
-            }
+        const allowedCoursePairs = await resolveUserCoursePairs(req.user);
+        if (college && course && !isCoursePairPermitted(allowedCoursePairs, college, course)) {
+            return res.status(403).json({ message: 'Access denied for this course' });
         }
 
         // Include students of any status (Regular, Detained, Course Completed, etc.)
