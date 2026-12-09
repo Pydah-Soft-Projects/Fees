@@ -253,7 +253,8 @@ const processBulkUpload = async (req, res) => {
                 allFeeHeads.forEach(fh => {
                     if (matchedHead) return;
                     const fhNameNorm = fh.name.toUpperCase().replace(/[^A-Z0-9]/g, '');
-                    const fhAliasNorm = fh.alias ? fh.alias.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+                    const fhAliasRaw = fh.code || fh.alias || '';
+                    const fhAliasNorm = fhAliasRaw ? fhAliasRaw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
 
                     if (
                         normCol === fhNameNorm || 
@@ -269,7 +270,8 @@ const processBulkUpload = async (req, res) => {
                     allFeeHeads.forEach(fh => {
                         if (matchedHead) return;
                         const fhNameNorm = fh.name.toUpperCase().replace(/[^A-Z0-9]/g, '');
-                        const fhAliasNorm = fh.alias ? fh.alias.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+                        const fhAliasRaw = fh.code || fh.alias || '';
+                        const fhAliasNorm = fhAliasRaw ? fhAliasRaw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
 
                         if (normCol.length >= 3 && expandedNorm.length >= 3) {
                             if (
@@ -287,7 +289,8 @@ const processBulkUpload = async (req, res) => {
                     let bestScore = 0;
                     allFeeHeads.forEach(fh => {
                         const fhNameNorm = fh.name.toUpperCase().replace(/[^A-Z0-9]/g, '');
-                        const fhAliasNorm = fh.alias ? fh.alias.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+                        const fhAliasRaw = fh.code || fh.alias || '';
+                        const fhAliasNorm = fhAliasRaw ? fhAliasRaw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
 
                         const scoreName = Math.max(calculateSimilarity(normCol, fhNameNorm), calculateSimilarity(expandedNorm, fhNameNorm));
                         const scoreAlias = fhAliasNorm ? Math.max(calculateSimilarity(normCol, fhAliasNorm), calculateSimilarity(expandedNorm, fhAliasNorm)) : 0;
