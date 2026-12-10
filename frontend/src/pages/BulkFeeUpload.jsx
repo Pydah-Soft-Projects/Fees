@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import api from '../lib/api';
 import { Upload, FileUp, Save, CheckSquare, Square, Download, CreditCard, Banknote, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
@@ -23,7 +23,70 @@ const BulkFeeUpload = () => {
     const [showMappingModal, setShowMappingModal] = useState(false);
     const [statusSummary, setStatusSummary] = useState(null);
     const [filterStatus, setFilterStatus] = useState('ALL'); // 'ALL' | 'NEW_ONLY' | 'EXISTING_ONLY'
+    const [sdmsFilter, setSdmsFilter] = useState('ALL'); // 'ALL' | 'MATCHED' | 'UNMATCHED'
     const [onlyNewDemands, setOnlyNewDemands] = useState(false);
+
+    // SDMS Scope Filters
+    const [metadata, setMetadata] = useState({ hierarchy: {}, batches: [] });
+    const [selectedCollege, setSelectedCollege] = useState('All');
+    const [selectedCourse, setSelectedCourse] = useState('All');
+    const [selectedBranch, setSelectedBranch] = useState('All');
+    const [selectedBatch, setSelectedBatch] = useState('All');
+
+    useEffect(() => {
+        api.get('/students/metadata')
+            .then((res) => {
+                if (res.data) setMetadata(res.data);
+            })
+            .catch((err) => {
+                console.error('Failed to load student metadata:', err);
+            });
+    }, []);
+
+    const collegesList = useMemo(
+        () => Object.keys(metadata?.hierarchy || {}).sort(),
+        [metadata]
+    );
+
+    const coursesList = useMemo(() => {
+        const hierarchy = metadata?.hierarchy || {};
+        if (selectedCollege !== 'All') {
+            return Object.keys(hierarchy[selectedCollege] || {}).sort();
+        }
+        const set = new Set();
+        Object.values(hierarchy).forEach((courseMap) => {
+            Object.keys(courseMap || {}).forEach((c) => set.add(c));
+        });
+        return Array.from(set).sort();
+    }, [metadata, selectedCollege]);
+
+    const branchesList = useMemo(() => {
+        const hierarchy = metadata?.hierarchy || {};
+        const set = new Set();
+        const addBranches = (courseObj) => {
+            const branches = Array.isArray(courseObj) ? courseObj : (courseObj?.branches || []);
+            branches.forEach((b) => { if (b) set.add(b); });
+        };
+        if (selectedCollege !== 'All' && selectedCourse !== 'All') {
+            addBranches(hierarchy[selectedCollege]?.[selectedCourse]);
+        } else if (selectedCollege !== 'All') {
+            Object.values(hierarchy[selectedCollege] || {}).forEach(addBranches);
+        } else {
+            Object.values(hierarchy).forEach((courseMap) => {
+                if (selectedCourse !== 'All') {
+                    addBranches(courseMap?.[selectedCourse]);
+                } else {
+                    Object.values(courseMap || {}).forEach(addBranches);
+                }
+            });
+        }
+        return Array.from(set).sort();
+    }, [metadata, selectedCollege, selectedCourse]);
+
+    const batchesList = useMemo(
+        () => [...new Set((metadata?.batches || []).map(String).filter(Boolean))].sort().reverse(),
+        [metadata]
+    );
 
     const handleFileChange = (e) => {
         setFile(e.target.files[0]);
@@ -36,6 +99,7 @@ const BulkFeeUpload = () => {
         setShowMappingModal(false);
         setStatusSummary(null);
         setFilterStatus('ALL');
+        setSdmsFilter('ALL');
         setOnlyNewDemands(false);
     };
 
@@ -120,6 +184,10 @@ const BulkFeeUpload = () => {
         formData.append('file', file);
         formData.append('uploadType', uploadType);
         formData.append('isPendingMode', 'false');
+        if (selectedCollege !== 'All') formData.append('college', selectedCollege);
+        if (selectedCourse !== 'All') formData.append('course', selectedCourse);
+        if (selectedBranch !== 'All') formData.append('branch', selectedBranch);
+        if (selectedBatch !== 'All') formData.append('batch', selectedBatch);
 
         try {
             const response = await api.post(`/bulk-fee/upload`, formData);
@@ -137,7 +205,7 @@ const BulkFeeUpload = () => {
             } else {
                 setPreviewData(data);
                 setFeeHeads(resHeads);
-                setSelectedIds(data.map((_, i) => i));
+                setSelectedIds(data.reduce((acc, r, i) => (r.admissionNumber ? [...acc, i] : acc), []));
                 setMappingSummary(response.data.mappingSummary || null);
                 setStatusSummary(response.data.statusSummary || null);
                 if (response.data.mappingSummary) {
@@ -153,14 +221,19 @@ const BulkFeeUpload = () => {
         }
     };
 
-    // Filter rows based on status
+    // Filter rows based on status and SDMS match
     const filteredRows = previewData
         .map((row, index) => ({ row, index }))
         .filter(({ row }) => {
+            if (sdmsFilter === 'MATCHED' && !row.admissionNumber) return false;
+            if (sdmsFilter === 'UNMATCHED' && row.admissionNumber) return false;
             if (filterStatus === 'NEW_ONLY') return row.hasNewDemands;
             if (filterStatus === 'EXISTING_ONLY') return !row.hasNewDemands;
             return true;
         });
+
+    const matchedSdmsCount = previewData.filter((r) => Boolean(r.admissionNumber)).length;
+    const unmatchedSdmsCount = previewData.length - matchedSdmsCount;
 
     const handleSelectAll = () => {
         const visibleIndices = filteredRows.map(item => item.index);
@@ -206,7 +279,11 @@ const BulkFeeUpload = () => {
                 students: studentsToSave,
                 uploadType: uploadType,
                 isPendingMode: false,
-                onlyNewDemands: onlyNewDemands
+                onlyNewDemands: onlyNewDemands,
+                college: selectedCollege !== 'All' ? selectedCollege : undefined,
+                course: selectedCourse !== 'All' ? selectedCourse : undefined,
+                branch: selectedBranch !== 'All' ? selectedBranch : undefined,
+                batch: selectedBatch !== 'All' ? selectedBatch : undefined
             });
             setMessage(response.data.message);
             setFile(null);
@@ -319,8 +396,63 @@ const BulkFeeUpload = () => {
                 </div>
 
                 {/* Upload Section */}
-                <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200 mb-6">
-                    <div className="flex items-end gap-6">
+                <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200 mb-6 space-y-4">
+                    {/* SDMS Student Scope Filters */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pb-4 border-b border-gray-100">
+                        <div>
+                            <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-1">College (SDMS Scope)</label>
+                            <select
+                                value={selectedCollege}
+                                onChange={(e) => {
+                                    setSelectedCollege(e.target.value);
+                                    setSelectedCourse('All');
+                                    setSelectedBranch('All');
+                                }}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                                <option value="All">All Colleges</option>
+                                {collegesList.map((c) => <option key={c} value={c}>{c}</option>)}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-1">Course</label>
+                            <select
+                                value={selectedCourse}
+                                onChange={(e) => {
+                                    setSelectedCourse(e.target.value);
+                                    setSelectedBranch('All');
+                                }}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                                <option value="All">All Courses</option>
+                                {coursesList.map((c) => <option key={c} value={c}>{c}</option>)}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-1">Branch</label>
+                            <select
+                                value={selectedBranch}
+                                onChange={(e) => setSelectedBranch(e.target.value)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                                <option value="All">All Branches</option>
+                                {branchesList.map((b) => <option key={b} value={b}>{b}</option>)}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-1">Batch</label>
+                            <select
+                                value={selectedBatch}
+                                onChange={(e) => setSelectedBatch(e.target.value)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                                <option value="All">All Batches</option>
+                                {batchesList.map((b) => <option key={b} value={b}>{b}</option>)}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-6">
                         <div className="flex-1">
                             <label className="text-sm font-bold text-gray-700 block mb-2">
                                 Upload Excel File for {uploadType === 'PAYMENT' ? 'Payments (Receipts)' : 'Dues (Demand)'}
@@ -402,33 +534,60 @@ const BulkFeeUpload = () => {
                         </div>
 
                         {/* Filter Tabs & Quick Actions */}
-                        {uploadType === 'DUE' && (
-                            <div className="px-4 py-2 border-b bg-gray-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex items-center gap-1.5">
-                                    <span className="text-gray-500 font-medium mr-1">Filter:</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setFilterStatus('ALL')}
-                                        className={`px-3 py-1 rounded font-medium border transition ${filterStatus === 'ALL' ? 'bg-blue-600 text-white border-blue-600 shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
-                                    >
-                                        All ({previewData.length})
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setFilterStatus('NEW_ONLY')}
-                                        className={`px-3 py-1 rounded font-medium border transition flex items-center gap-1.5 ${filterStatus === 'NEW_ONLY' ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'}`}
-                                    >
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                        New Dues Only ({previewData.filter(r => r.hasNewDemands).length})
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setFilterStatus('EXISTING_ONLY')}
-                                        className={`px-3 py-1 rounded font-medium border transition ${filterStatus === 'EXISTING_ONLY' ? 'bg-gray-700 text-white border-gray-700 shadow-xs' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-100'}`}
-                                    >
-                                        Already Uploaded ({previewData.filter(r => !r.hasNewDemands).length})
-                                    </button>
-                                </div>
+                        <div className="px-4 py-2 border-b bg-gray-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-gray-500 font-medium mr-1">SDMS Match:</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSdmsFilter('ALL')}
+                                    className={`px-3 py-1 rounded font-medium border transition ${sdmsFilter === 'ALL' ? 'bg-blue-600 text-white border-blue-600 shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+                                >
+                                    All ({previewData.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSdmsFilter('MATCHED')}
+                                    className={`px-3 py-1 rounded font-medium border transition ${sdmsFilter === 'MATCHED' ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'}`}
+                                >
+                                    Matched in SDMS ({matchedSdmsCount})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSdmsFilter('UNMATCHED')}
+                                    className={`px-3 py-1 rounded font-medium border transition ${sdmsFilter === 'UNMATCHED' ? 'bg-red-600 text-white border-red-600 shadow-xs' : 'bg-white text-red-700 border-red-300 hover:bg-red-50'}`}
+                                >
+                                    Not Found / Out of Scope ({unmatchedSdmsCount})
+                                </button>
+
+                                {uploadType === 'DUE' && (
+                                    <>
+                                        <span className="text-gray-300 mx-1">|</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFilterStatus('ALL')}
+                                            className={`px-3 py-1 rounded font-medium border transition ${filterStatus === 'ALL' ? 'bg-blue-600 text-white border-blue-600 shadow-xs' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+                                        >
+                                            All Dues ({previewData.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFilterStatus('NEW_ONLY')}
+                                            className={`px-3 py-1 rounded font-medium border transition flex items-center gap-1.5 ${filterStatus === 'NEW_ONLY' ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'}`}
+                                        >
+                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                            New Dues Only ({previewData.filter(r => r.hasNewDemands).length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFilterStatus('EXISTING_ONLY')}
+                                            className={`px-3 py-1 rounded font-medium border transition ${filterStatus === 'EXISTING_ONLY' ? 'bg-gray-700 text-white border-gray-700 shadow-xs' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-100'}`}
+                                        >
+                                            Already Uploaded ({previewData.filter(r => !r.hasNewDemands).length})
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                            {uploadType === 'DUE' && (
                                 <button
                                     type="button"
                                     onClick={handleSelectOnlyNew}
@@ -436,8 +595,8 @@ const BulkFeeUpload = () => {
                                 >
                                     ✓ Select Only Students with New Dues
                                 </button>
-                            </div>
-                        )}
+                            )}
+                        </div>
 
                         <div className="overflow-auto flex-1">
                             <table className="w-full text-left text-sm whitespace-nowrap">
@@ -450,6 +609,7 @@ const BulkFeeUpload = () => {
                                         </th>
                                         <th className="p-3 font-semibold text-gray-600">Student Name</th>
                                         <th className="p-3 font-semibold text-gray-600">Pin / Admission</th>
+                                        <th className="p-3 font-semibold text-gray-600">College / Course / Branch / Batch</th>
                                         <th className="p-3 font-semibold text-gray-600 text-center">Student Status</th>
                                         <th className="p-3 font-semibold text-gray-600">Fee Heads</th>
                                         <th className="p-3 font-semibold text-gray-600 text-right">{uploadType === 'PAYMENT' ? 'Total Paid' : 'Total Demand'}</th>
@@ -467,6 +627,18 @@ const BulkFeeUpload = () => {
                                                 </td>
                                                 <td className="p-3 font-medium text-gray-800">{row.studentName}</td>
                                                 <td className="p-3 font-mono text-gray-600">{row.pinNumber || row.admissionNumber || row.displayId}</td>
+                                                <td className="p-3 text-xs text-gray-600">
+                                                    {row.admissionNumber ? (
+                                                        <div className="flex flex-col">
+                                                            <span className="font-medium text-gray-800 truncate max-w-[220px]" title={row.college}>{row.college}</span>
+                                                            <span className="text-[11px] text-gray-500">
+                                                                {[row.course, row.branch, row.batch].filter(Boolean).join(' · ')}
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-red-500 italic">Not in selected SDMS scope</span>
+                                                    )}
+                                                </td>
                                                 <td className="p-3 text-center">
                                                     {row.studentStatus ? (
                                                         <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
@@ -514,7 +686,7 @@ const BulkFeeUpload = () => {
                                             </tr>
                                             {expandedRows[index] && (
                                                 <tr className="bg-gray-50">
-                                                    <td colSpan={7} className="p-4 border-b inner-shadow">
+                                                    <td colSpan={8} className="p-4 border-b inner-shadow">
                                                         <div className="bg-white border rounded-md shadow-sm overflow-hidden max-w-4xl mx-auto">
                                                             <div className="p-3 bg-gray-50 border-b flex justify-between items-center">
                                                                 <span className="text-xs font-bold text-gray-500 uppercase">

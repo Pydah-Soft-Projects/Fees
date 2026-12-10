@@ -13,6 +13,27 @@ const normalizeId = (id) => {
     return String(id).replace(/[-/,\s]/g, '').toLowerCase().trim();
 };
 
+const buildStudentScopeClause = ({ college, course, branch, batch } = {}) => {
+    const clauses = [];
+    const params = [];
+    const clean = (val) => {
+        const s = String(val || '').trim();
+        return s && s.toLowerCase() !== 'all' ? s : null;
+    };
+    const col = clean(college);
+    const crs = clean(course);
+    const br = clean(branch);
+    const bt = clean(batch);
+    if (col) { clauses.push('college = ?'); params.push(col); }
+    if (crs) { clauses.push('course = ?'); params.push(crs); }
+    if (br) { clauses.push('branch = ?'); params.push(br); }
+    if (bt) { clauses.push('batch = ?'); params.push(bt); }
+    return {
+        sql: clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : '',
+        params
+    };
+};
+
 const calculateSimilarity = (s1, s2) => {
     const longer = s1.length < s2.length ? s2 : s1;
     const shorter = s1.length < s2.length ? s1 : s2;
@@ -50,8 +71,9 @@ const processBulkUpload = async (req, res) => {
             return res.status(400).json({ message: 'No file uploaded' });
         }
 
-        const { uploadType, isPendingMode } = req.body; // 'DUE' or 'PAYMENT', isPendingMode boolean
-        console.log(`Processing Bulk Upload. Mode: ${uploadType}, PendingMode: ${isPendingMode}`);
+        const { uploadType, isPendingMode, college, course, branch, batch } = req.body; // 'DUE' or 'PAYMENT', isPendingMode boolean
+        const studentScope = buildStudentScopeClause({ college, course, branch, batch });
+        console.log(`Processing Bulk Upload. Mode: ${uploadType}, PendingMode: ${isPendingMode}, Scope:`, { college, course, branch, batch });
 
         // Fetch all Fee Heads
         const allFeeHeads = await FeeHead.find({});
@@ -488,10 +510,11 @@ const processBulkUpload = async (req, res) => {
             const [students] = await db.query(`
                 SELECT admission_number, pin_no, student_name, batch, college, course, branch, current_year, stud_type, student_status
                 FROM students 
-                WHERE 
+                WHERE (
                     LOWER(REPLACE(REPLACE(REPLACE(REPLACE(pin_no, '-', ''), '/', ''), ',', ''), ' ', '')) IN (?) OR 
                     LOWER(REPLACE(REPLACE(REPLACE(REPLACE(admission_number, '-', ''), '/', ''), ',', ''), ' ', '')) IN (?)
-            `, [uniqueIds, uniqueIds]);
+                )${studentScope.sql}
+            `, [uniqueIds, uniqueIds, ...studentScope.params]);
 
             students.forEach(s => {
                 const normAdm = normalizeId(s.admission_number);
@@ -1450,16 +1473,23 @@ const saveBulkData = async (req, res) => {
         const allLinkedIdsMap = {}; // admissionNo -> Set of IDs (Pin, Adm)
 
         if (potentialIds.length > 0) {
+            const studentScope = buildStudentScopeClause({
+                college: req.body.college,
+                course: req.body.course,
+                branch: req.body.branch,
+                batch: req.body.batch
+            });
             // Fetch matching students from SQL using normalized comparison
             const normalizedPotentialIds = potentialIds.map(id => normalizeId(id)).filter(Boolean);
             console.log(`Resolving ${normalizedPotentialIds.length} IDs from SQL...`);
             const [rows] = await db.query(`
                 SELECT admission_number, pin_no
                 FROM students
-                WHERE 
+                WHERE (
                     LOWER(REPLACE(REPLACE(REPLACE(REPLACE(pin_no, '-', ''), '/', ''), ',', ''), ' ', '')) IN (?) OR 
                     LOWER(REPLACE(REPLACE(REPLACE(REPLACE(admission_number, '-', ''), '/', ''), ',', ''), ' ', '')) IN (?)
-            `, [normalizedPotentialIds, normalizedPotentialIds]);
+                )${studentScope.sql}
+            `, [normalizedPotentialIds, normalizedPotentialIds, ...studentScope.params]);
 
             rows.forEach(r => {
                 const normAdm = normalizeId(r.admission_number);
