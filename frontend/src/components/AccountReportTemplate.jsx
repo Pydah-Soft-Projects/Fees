@@ -17,8 +17,8 @@ const SingleAccountReport = ({ data, dateRange, options = {}, hideGeneratedInfo 
     const filteredTransactions = rawTransactions.filter(tx => {
         // Payment Mode Filter
         if (mode === 'none') return false;
-        if (mode === 'Cash' && tx.paymentMode !== 'Cash') return false;
-        if (mode === 'Online' && tx.paymentMode === 'Cash') return false;
+        if (mode === 'Cash' && !isCashCollectionTx(tx)) return false;
+        if (mode === 'Online' && isCashCollectionTx(tx)) return false;
 
         // Fee Head Group Filter
         if (allowedFeeHeads && allowedFeeHeads.length > 0) {
@@ -457,7 +457,7 @@ const SingleAccountReport = ({ data, dateRange, options = {}, hideGeneratedInfo 
 
             {/* Detailed Transaction Listing */}
             {showDetails && activeTransactions.length > 0 && (() => {
-                const cashTxs = activeTransactions.filter(tx => tx.paymentMode === 'Cash');
+                const cashTxs = activeTransactions.filter(tx => isCashCollectionTx(tx));
                 const rtfTxs = activeTransactions.filter(tx => isRtfTransaction(tx));
                 const bankTxs = activeTransactions.filter(tx => isBankCollectionTx(tx));
                 const txTableHead = (

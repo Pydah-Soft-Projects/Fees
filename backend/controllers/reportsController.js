@@ -28,16 +28,17 @@ const isRtfTransaction = (tx) =>
     !!tx && (tx.paymentMode === 'RTF' || !!tx.proceedingId);
 
 const isBankCollectionTx = (tx) =>
-    !!tx && tx.paymentMode !== 'Cash' && !isRtfTransaction(tx);
+    !!tx && tx.paymentMode !== 'Cash' && tx.paymentMode !== 'None' && !isRtfTransaction(tx);
 
 const isCashCollectionTx = (tx) =>
-    !!tx && tx.paymentMode === 'Cash';
+    !!tx && (tx.paymentMode === 'Cash' || tx.paymentMode === 'None');
 
-/** Mongo $cond: DEBIT bank/online collection (excludes Cash + RTF/proceeding). */
+/** Mongo $cond: DEBIT bank/online collection (excludes Cash, None + RTF/proceeding). */
 const mongoBankCollectionCond = {
     $and: [
         { $eq: ['$transactionType', 'DEBIT'] },
         { $ne: ['$paymentMode', 'Cash'] },
+        { $ne: ['$paymentMode', 'None'] },
         { $ne: ['$paymentMode', 'RTF'] },
         { $eq: [{ $ifNull: ['$proceedingId', null] }, null] }
     ]
@@ -1244,7 +1245,7 @@ const getTransactionReports = async (req, res) => {
                         cashAmount: {
                             $sum: {
                                 $cond: [
-                                    { $and: [{ $eq: ["$transactionType", "DEBIT"] }, { $eq: ["$paymentMode", "Cash"] }] },
+                                    { $and: [{ $eq: ["$transactionType", "DEBIT"] }, { $in: ["$paymentMode", ["Cash", "None"]] }] },
                                     "$amount",
                                     0
                                 ]
@@ -2660,7 +2661,7 @@ const getDashboardStats = async (req, res) => {
                         }
                     },
                     cash: {
-                        $sum: { $cond: [{ $eq: ["$paymentMode", "Cash"] }, "$amount", 0] }
+                        $sum: { $cond: [{ $in: ["$paymentMode", ["Cash", "None"]] }, "$amount", 0] }
                     },
                     online: {
                         $sum: {
@@ -2668,6 +2669,7 @@ const getDashboardStats = async (req, res) => {
                                 {
                                     $and: [
                                         { $ne: ['$paymentMode', 'Cash'] },
+                                        { $ne: ['$paymentMode', 'None'] },
                                         { $ne: ['$paymentMode', 'RTF'] },
                                         { $eq: [{ $ifNull: ['$proceedingId', null] }, null] }
                                     ]

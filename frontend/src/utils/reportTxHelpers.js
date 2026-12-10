@@ -2,12 +2,12 @@
 export const isRtfTransaction = (tx) =>
     !!tx && (tx.paymentMode === 'RTF' || !!tx.proceedingId);
 
-/** Normal bank/online collection (excludes Cash and RTF). */
+/** Normal bank/online collection (excludes Cash, None and RTF). */
 export const isBankCollectionTx = (tx) =>
-    !!tx && tx.paymentMode !== 'Cash' && !isRtfTransaction(tx);
+    !!tx && tx.paymentMode !== 'Cash' && tx.paymentMode !== 'None' && !isRtfTransaction(tx);
 
 export const isCashCollectionTx = (tx) =>
-    !!tx && tx.paymentMode === 'Cash';
+    !!tx && (tx.paymentMode === 'Cash' || tx.paymentMode === 'None');
 
 /** Add amount into cash/bank collection buckets; skip RTF for collection. */
 export const addToCollectionBuckets = (buckets, tx, amount) => {

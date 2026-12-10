@@ -1,5 +1,5 @@
 import React, { forwardRef } from 'react';
-import { isRtfTransaction, isBankCollectionTx } from '../utils/reportTxHelpers';
+import { isRtfTransaction, isBankCollectionTx, isCashCollectionTx } from '../utils/reportTxHelpers';
 
 const DailyReportTemplate = forwardRef(({ data }, ref) => {
     // data is the row object which contains _id (date) and transactions array
@@ -9,7 +9,7 @@ const DailyReportTemplate = forwardRef(({ data }, ref) => {
         : 'Date Unknown';
 
     const allTxs = data.transactions || [];
-    const cashTxs = allTxs.filter(tx => tx.paymentMode === 'Cash');
+    const cashTxs = allTxs.filter(tx => isCashCollectionTx(tx));
     const rtfTxs = allTxs.filter(tx => isRtfTransaction(tx));
     const bankTxs = allTxs.filter(tx => isBankCollectionTx(tx));
 

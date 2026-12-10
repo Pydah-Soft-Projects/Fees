@@ -3,8 +3,8 @@ import { isRtfTransaction, isBankCollectionTx, isCashCollectionTx } from '../uti
 
 const matchesPaymentMode = (tx, mode = 'all') => {
     if (mode === 'all' || !mode || mode === 'none') return mode !== 'none';
-    if (mode === 'Cash') return tx.paymentMode === 'Cash';
-    if (mode === 'Online') return tx.paymentMode !== 'Cash';
+    if (mode === 'Cash') return isCashCollectionTx(tx);
+    if (mode === 'Online') return !isCashCollectionTx(tx);
     return true;
 };
 
@@ -337,7 +337,7 @@ const SingleCashierReport = ({ data, dateRange, options = {}, hideGeneratedInfo 
                     if (!grouped[col][course]) {
                         grouped[col][course] = { cash: [], bank: [], rtf: [] };
                     }
-                    if (tx.paymentMode === 'Cash') {
+                    if (isCashCollectionTx(tx)) {
                         grouped[col][course].cash.push(tx);
                     } else if (isRtfTransaction(tx)) {
                         grouped[col][course].rtf.push(tx);
