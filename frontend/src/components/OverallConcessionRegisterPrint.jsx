@@ -267,10 +267,16 @@ const AllStudentsPrint = ({ requests, filters }) => {
         feeHeadEntries = feeHeadEntries.filter(([fhId]) => selectedFeeHeads.includes(fhId));
     }
 
-    // Prefer courseYears from filters if provided; otherwise use concession years
+    // Prefer explicit selectedYears/selectedYear from filters, then courseYears, then concession years
+    const selectedYearsList = Array.isArray(filters?.selectedYears)
+        ? filters.selectedYears.map(Number).filter((y) => Number.isFinite(y) && y > 0).sort((a, b) => a - b)
+        : (Number.isFinite(Number(filters?.selectedYear)) && Number(filters?.selectedYear) > 0 ? [Number(filters.selectedYear)] : []);
+    const hasSelectedYear = selectedYearsList.length > 0;
     const courseYearsHint = Number(filters?.courseYears);
     let years = [...yearsSet].sort((a, b) => a - b);
-    if (Number.isFinite(courseYearsHint) && courseYearsHint > 0) {
+    if (hasSelectedYear) {
+        years = selectedYearsList;
+    } else if (Number.isFinite(courseYearsHint) && courseYearsHint > 0) {
         years = Array.from({ length: courseYearsHint }, (_, i) => i + 1);
     } else if (years.length === 0) {
         years = [1, 2, 3, 4];
@@ -312,6 +318,7 @@ const AllStudentsPrint = ({ requests, filters }) => {
     if (filters.course)  filterParts.push(filters.course);
     if (filters.branch)  filterParts.push(filters.branch);
     if (filters.batch)   filterParts.push(`Batch ${filters.batch}`);
+    if (hasSelectedYear) filterParts.push(`Years: ${selectedYearsList.map(yr => `${yrSfx(yr)} Year`).join(', ')}`);
     const filterLabel = filterParts.length ? filterParts.join(' · ') : 'All Colleges / Courses / Branches';
 
     const cellBorder = { border: '1.5px solid #000', padding: '4px 6px', textAlign: 'center', fontSize: '9px' };
@@ -338,7 +345,7 @@ const AllStudentsPrint = ({ requests, filters }) => {
                 <span>Total Students: <span style={{ fontWeight: '700' }}>{sortedReqs.length}</span></span>
             </div>
 
-            {feeHeadEntries.length === 0 ? (
+            {feeHeadEntries.length === 0 && !hasSelectedYear ? (
                 <div style={{ fontSize: '11px', color: '#666', padding: '20px 0', textAlign: 'center' }}>
                     {includeNormalFees ? 'No fee structure or revised fee entries to display for the selected students.' : 'No revised fee entries to display for the selected students.'}
                 </div>

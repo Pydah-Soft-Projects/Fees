@@ -210,6 +210,7 @@ const OverallConcession = () => {
     const formDirtyRef = useRef(false);
     const bulkHeadDropRef = useRef(null);
     const viewFeeHeadDropRef = useRef(null);
+    const viewYearDropRef = useRef(null);
 
     // ── tabs ─────────────────────────────────────────────────────────────
     const [activeTab, setActiveTab] = useState(getFirstAllowedTab);
@@ -287,6 +288,8 @@ const OverallConcession = () => {
     // ── view overview list filter + print / download ─────────────────────
     const [viewListMode,      setViewListMode]      = useState('all'); // 'all' | 'revised'
     const [viewQuotaFilter,   setViewQuotaFilter]    = useState('');
+    const [viewSelectedYears, setViewSelectedYears]  = useState([]); // [] = All Years | [1, 2, ...]
+    const [viewYearDropOpen,  setViewYearDropOpen]   = useState(false);
     const [viewSelectedFeeHeads, setViewSelectedFeeHeads] = useState([]);
     const [viewFeeHeadDropOpen, setViewFeeHeadDropOpen] = useState(false);
     const [viewFeeHeadSearch, setViewFeeHeadSearch] = useState('');
@@ -434,6 +437,9 @@ const OverallConcession = () => {
             }
             if (viewFeeHeadDropRef.current && !viewFeeHeadDropRef.current.contains(e.target)) {
                 setViewFeeHeadDropOpen(false);
+            }
+            if (viewYearDropRef.current && !viewYearDropRef.current.contains(e.target)) {
+                setViewYearDropOpen(false);
             }
         };
         document.addEventListener('mousedown', handleOutsideClick);
@@ -584,6 +590,239 @@ const OverallConcession = () => {
         return list.filter((s) => String(s.stud_type || '').trim().toUpperCase() === q);
     }, [viewQuotaFilter]);
 
+    const getEffectiveCourseDuration = useCallback((college, course, branch) => {
+        if (college && course) {
+            if (branch) {
+                const branchDur = Number(metadata?.[college]?.[course]?.branchDetails?.[branch]?.total_years);
+                if (Number.isFinite(branchDur) && branchDur > 0) return branchDur;
+            }
+            const courseDur = Number(metadata?.[college]?.[course]?.total_years);
+            if (Number.isFinite(courseDur) && courseDur > 0) return courseDur;
+        }
+        if (course) {
+            const fallbackDur = Number(courseYears?.[course]);
+            if (Number.isFinite(fallbackDur) && fallbackDur > 0) return fallbackDur;
+        }
+        return 0;
+    }, [metadata, courseYears]);
+
+    // Available academic years in Overview header based on the top filters section (or loaded students)
+    const overviewAvailableYears = useMemo(() => {
+        const selectedCourseDur = getEffectiveCourseDuration(filters.college, filters.course, filters.branch);
+        if (selectedCourseDur > 0) {
+            return Array.from({ length: selectedCourseDur }, (_, i) => i + 1);
+        }
+
+        const yearsSet = new Set();
+        let maxLoadedDur = 0;
+        students.forEach((s) => {
+            const dur = getEffectiveCourseDuration(s.college, s.course, s.branch);
+            if (dur > maxLoadedDur) maxLoadedDur = dur;
+            (s.revisedFees || []).forEach((rf) => {
+                const yr = Number(rf.studentYear);
+                if (Number.isFinite(yr) && yr > 0) yearsSet.add(yr);
+            });
+            if (includeNormalFees) {
+                (s.standardFees || []).forEach((sf) => {
+                    const yr = Number(sf.studentYear);
+                    if (Number.isFinite(yr) && yr > 0) yearsSet.add(yr);
+                });
+            }
+            (s.meritStatusRecords || s.merit_status || []).forEach((m) => {
+                const yr = Number(m.student_year);
+                if (Number.isFinite(yr) && yr > 0) yearsSet.add(yr);
+            });
+        });
+
+        if (maxLoadedDur > 0) {
+            const maxYr = Math.max(maxLoadedDur, yearsSet.size ? Math.max(...yearsSet) : 0);
+            return Array.from({ length: maxYr }, (_, i) => i + 1);
+        }
+
+        if (yearsSet.size > 0) {
+            return [...yearsSet].sort((a, b) => a - b);
+        }
+
+        if (filters.college && metadata?.[filters.college]) {
+            const collegeCourses = Object.values(metadata[filters.college] || {});
+            const maxCollegeDur = collegeCourses.reduce((mx, c) => Math.max(mx, Number(c?.total_years) || 0), 0);
+            if (maxCollegeDur > 0) {
+                return Array.from({ length: maxCollegeDur }, (_, i) => i + 1);
+            }
+        }
+
+        return [];
+    }, [filters.college, filters.course, filters.branch, metadata, students, includeNormalFees, getEffectiveCourseDuration]);
+
+    useEffect(() => {
+        setViewSelectedYears((prev) => {
+            const next = prev.filter((yr) => overviewAvailableYears.includes(yr));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [overviewAvailableYears]);
+
+    const toggleViewYear = (yr) => {
+        const yrNum = Number(yr);
+        setViewSelectedYears((prev) =>
+            prev.includes(yrNum)
+                ? prev.filter((x) => x !== yrNum)
+                : [...prev, yrNum].sort((a, b) => a - b)
+        );
+    };
+
+    const selectAllViewYears = () => {
+        setViewSelectedYears([...overviewAvailableYears]);
+    };
+
+    const clearAllViewYears = () => {
+        setViewSelectedYears([]);
+    };
+
+    const renderYearDropdown = () => (
+        <div className="absolute right-0 sm:left-0 sm:right-auto z-50 mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-2xl p-2.5 text-xs text-slate-800">
+            <div className="flex items-center justify-between pb-2 mb-1.5 border-b border-slate-100">
+                <span className="font-bold text-slate-700 text-[10px] uppercase tracking-wider">
+                    Years ({viewSelectedYears.length ? `${viewSelectedYears.length}/${overviewAvailableYears.length}` : 'All'})
+                </span>
+                {overviewAvailableYears.length > 0 && (
+                    <div className="flex items-center gap-1.5 text-[10px]">
+                        <button
+                            type="button"
+                            onClick={selectAllViewYears}
+                            className="text-blue-600 hover:text-blue-800 font-bold px-1.5 py-0.5 rounded hover:bg-blue-50 cursor-pointer transition"
+                        >
+                            Select All
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                            type="button"
+                            onClick={clearAllViewYears}
+                            className="text-slate-500 hover:text-slate-700 font-bold px-1.5 py-0.5 rounded hover:bg-slate-100 cursor-pointer transition"
+                        >
+                            Clear
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            <div className="max-h-52 overflow-y-auto space-y-0.5">
+                {overviewAvailableYears.length === 0 ? (
+                    <div className="py-3 px-2 text-center text-slate-400 italic text-[11px]">
+                        Select Course above or Load Students
+                    </div>
+                ) : (
+                    overviewAvailableYears.map((yr) => {
+                        const isChecked = viewSelectedYears.includes(yr);
+                        return (
+                            <label
+                                key={yr}
+                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer select-none transition ${
+                                    isChecked ? 'bg-blue-50/70 text-blue-900 font-semibold' : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleViewYear(yr)}
+                                    className="w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer"
+                                />
+                                <span className="text-xs flex-1">{getYearSuffix(yr)} Year</span>
+                            </label>
+                        );
+                    })
+                )}
+            </div>
+
+            {viewSelectedYears.length > 0 && (
+                <div className="pt-2 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500 font-medium">{viewSelectedYears.length} selected</span>
+                    <button
+                        type="button"
+                        onClick={() => setViewYearDropOpen(false)}
+                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition cursor-pointer"
+                    >
+                        Done
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+
+    const studentHasRevisedInScope = useCallback((s, selectedYears = []) => {
+        const hasYrFilter = Array.isArray(selectedYears) && selectedYears.length > 0;
+        return (s.revisedFees || []).some(rf => {
+            if (hasYrFilter && !selectedYears.includes(Number(rf.studentYear))) return false;
+            const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
+            return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(fhId);
+        });
+    }, [resolveRevisedFeeHeadId, viewSelectedFeeHeads]);
+
+    const buildOverviewExportData = useCallback((mode) => {
+        const includeAll = mode === 'all';
+        const selectedYears = [...viewSelectedYears].sort((a, b) => a - b);
+        const hasYrFilter = selectedYears.length > 0;
+        const quotaFiltered = getViewQuotaFilteredStudents(students);
+
+        const selectedStudents = includeAll
+            ? quotaFiltered
+            : quotaFiltered.filter(s => {
+                const hasRev = studentHasRevisedInScope(s, selectedYears);
+                const hasStd = includeNormalFees && (s.standardFees || []).some(sf => {
+                    if (hasYrFilter && !selectedYears.includes(Number(sf.studentYear))) return false;
+                    const hid = normalizeFeeHeadId(sf.feeHeadId);
+                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(hid);
+                });
+                return hasRev || hasStd;
+            });
+
+        const requests = selectedStudents.map(s => ({
+            _id: s.admission_number,
+            studentName: s.student_name,
+            admissionNumber: s.admission_number,
+            pinNo: s.pin_no,
+            quota: s.stud_type || 'Regular',
+            college: s.college,
+            course: s.course,
+            branch: s.branch,
+            batch: s.batch,
+            meritStatusRecords: (s.meritStatusRecords || s.merit_status || [])
+                .filter(m => !hasYrFilter || selectedYears.includes(Number(m.student_year))),
+            concessions: (s.revisedFees || [])
+                .filter(rf => !hasYrFilter || selectedYears.includes(Number(rf.studentYear)))
+                .map(rf => {
+                    const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
+                    const amt = Number(rf.amount ?? rf.revisedAmount ?? 0);
+                    return {
+                        feeHeadId: fhId,
+                        feeHeadCode: rf.feeHeadCode || '',
+                        feeHeadName: getFeeHeadName(fhId, rf.feeHeadCode),
+                        studentYear: rf.studentYear,
+                        semester: rf.semester ?? null,
+                        amount: amt,
+                        concessionType: normalizeConcessionType(rf.concessionType),
+                        remarks: rf.remarks || ''
+                    };
+                })
+                .filter(c => Number.isFinite(c.amount) && c.amount >= 0),
+            standardFees: (s.standardFees || [])
+                .filter(sf => !hasYrFilter || selectedYears.includes(Number(sf.studentYear)))
+                .map(sf => {
+                    const fhId = normalizeFeeHeadId(sf.feeHeadId);
+                    return {
+                        feeHeadId: fhId,
+                        feeHeadCode: sf.feeHeadCode || '',
+                        feeHeadName: sf.feeHeadName || getFeeHeadName(fhId, sf.feeHeadCode),
+                        studentYear: sf.studentYear,
+                        semester: sf.semester ?? null,
+                        amount: Number(sf.amount) || 0
+                    };
+                })
+                .filter(sf => Number.isFinite(sf.amount) && sf.amount > 0)
+        }));
+
+        return { includeAll, selectedYears, selectedStudents, requests };
+    }, [viewSelectedYears, getViewQuotaFilteredStudents, students, studentHasRevisedInScope, includeNormalFees, viewSelectedFeeHeads, resolveRevisedFeeHeadId, getFeeHeadName]);
+
     // Available fee heads for Overview tab
     const overviewAvailableFeeHeads = useMemo(() => {
         const set = new Set();
@@ -722,72 +961,14 @@ const OverallConcession = () => {
     };
 
     const handleViewPrint = async (mode) => {
-        const includeAll = mode === 'all';
-        const quotaFiltered = getViewQuotaFilteredStudents(students);
-
-        const selectedStudents = includeAll
-            ? quotaFiltered
-            : quotaFiltered.filter(s => {
-                const hasRev = (s.revisedFees || []).some(rf => {
-                    const hid = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(hid);
-                });
-                const hasStd = includeNormalFees && (s.standardFees || []).some(sf => {
-                    const hid = normalizeFeeHeadId(sf.feeHeadId);
-                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(hid);
-                });
-                return hasRev || hasStd;
-            });
+        const { includeAll, selectedYears, selectedStudents, requests } = buildOverviewExportData(mode);
 
         if (selectedStudents.length === 0) {
             alert(includeAll ? 'No students loaded to print.' : 'No revised-fee students to print.');
             return;
         }
 
-        // Convert the GET /overall-concessions student shape into the shape
-        // expected by the print template (overall-concession-list).
-        const requests = selectedStudents.map(s => ({
-            _id: s.admission_number,
-            studentName: s.student_name,
-            admissionNumber: s.admission_number,
-            pinNo: s.pin_no,
-            quota: s.stud_type || 'Regular',
-            college: s.college,
-            course: s.course,
-            branch: s.branch,
-            batch: s.batch,
-            meritStatusRecords: s.meritStatusRecords || s.merit_status || [],
-            concessions: (s.revisedFees || [])
-                .map(rf => {
-                    const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                    const amt = Number(rf.amount ?? rf.revisedAmount ?? 0);
-                    return {
-                        feeHeadId: fhId,
-                        feeHeadCode: rf.feeHeadCode || '',
-                        feeHeadName: getFeeHeadName(fhId, rf.feeHeadCode),
-                        studentYear: rf.studentYear,
-                        semester: rf.semester ?? null,
-                        amount: amt,
-                        concessionType: normalizeConcessionType(rf.concessionType),
-                        remarks: rf.remarks || ''
-                    };
-                })
-                // Avoid printing empty/0 concessions. The report grid will show dashes anyway.
-                .filter(c => Number.isFinite(c.amount) && c.amount >= 0),
-            standardFees: (s.standardFees || [])
-                .map(sf => {
-                    const fhId = normalizeFeeHeadId(sf.feeHeadId);
-                    return {
-                        feeHeadId: fhId,
-                        feeHeadCode: sf.feeHeadCode || '',
-                        feeHeadName: sf.feeHeadName || getFeeHeadName(fhId, sf.feeHeadCode),
-                        studentYear: sf.studentYear,
-                        semester: sf.semester ?? null,
-                        amount: Number(sf.amount) || 0
-                    };
-                })
-                .filter(sf => Number.isFinite(sf.amount) && sf.amount > 0)
-        }));
+        const effectiveDuration = getEffectiveCourseDuration(filters.college, filters.course, filters.branch);
 
         setViewPrintBusy(true);
         try {
@@ -798,7 +979,8 @@ const OverallConcession = () => {
                     filters: {
                         ...filters,
                         quota: viewQuotaFilter || undefined,
-                        courseYears: courseYears[filters.course] || undefined,
+                        selectedYears: selectedYears.length > 0 ? selectedYears : undefined,
+                        courseYears: effectiveDuration || courseYears[filters.course] || undefined,
                         includeNormalFees: Boolean(includeNormalFees),
                         selectedFeeHeads: viewSelectedFeeHeads.length > 0 ? viewSelectedFeeHeads : undefined
                     },
@@ -815,22 +997,7 @@ const OverallConcession = () => {
     };
 
     const handleViewExcel = async (mode) => {
-        const includeAll = mode === 'all';
-        const quotaFiltered = getViewQuotaFilteredStudents(students);
-
-        const selectedStudents = includeAll
-            ? quotaFiltered
-            : quotaFiltered.filter(s => {
-                const hasRev = (s.revisedFees || []).some(rf => {
-                    const hid = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(hid);
-                });
-                const hasStd = includeNormalFees && (s.standardFees || []).some(sf => {
-                    const hid = normalizeFeeHeadId(sf.feeHeadId);
-                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(hid);
-                });
-                return hasRev || hasStd;
-            });
+        const { includeAll, selectedYears, selectedStudents, requests } = buildOverviewExportData(mode);
 
         if (selectedStudents.length === 0) {
             alert(includeAll ? 'No students loaded to export.' : 'No revised-fee students to export.');
@@ -839,47 +1006,6 @@ const OverallConcession = () => {
 
         setViewExcelBusy(true);
         try {
-            const requests = selectedStudents.map(s => ({
-                _id: s.admission_number,
-                studentName: s.student_name,
-                admissionNumber: s.admission_number,
-                pinNo: s.pin_no,
-                quota: s.stud_type || 'Regular',
-                college: s.college,
-                course: s.course,
-                branch: s.branch,
-                batch: s.batch,
-                meritStatusRecords: s.meritStatusRecords || s.merit_status || [],
-                concessions: (s.revisedFees || [])
-                    .map(rf => {
-                        const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                        const amt = Number(rf.amount ?? rf.revisedAmount ?? 0);
-                        return {
-                            feeHeadId: fhId,
-                            feeHeadCode: rf.feeHeadCode || '',
-                            feeHeadName: getFeeHeadName(fhId, rf.feeHeadCode),
-                            studentYear: rf.studentYear,
-                            semester: rf.semester ?? null,
-                            amount: amt,
-                            concessionType: normalizeConcessionType(rf.concessionType),
-                            remarks: rf.remarks || ''
-                        };
-                    })
-                    .filter(c => Number.isFinite(c.amount) && c.amount >= 0),
-                standardFees: (s.standardFees || [])
-                    .map(sf => {
-                        const fhId = normalizeFeeHeadId(sf.feeHeadId);
-                        return {
-                            feeHeadId: fhId,
-                            feeHeadCode: sf.feeHeadCode || '',
-                            feeHeadName: sf.feeHeadName || getFeeHeadName(fhId, sf.feeHeadCode),
-                            studentYear: sf.studentYear,
-                            semester: sf.semester ?? null,
-                            amount: Number(sf.amount) || 0
-                        };
-                    })
-                    .filter(sf => Number.isFinite(sf.amount) && sf.amount > 0)
-            }));
 
             const sortedReqs = [...requests].sort((a, b) => {
                 const pinA = String(a.pinNo || a.pin_no || '').trim();
@@ -960,9 +1086,11 @@ const OverallConcession = () => {
                 feeHeadEntries = feeHeadEntries.filter(([fhId]) => viewSelectedFeeHeads.includes(fhId));
             }
 
-            const courseYearsHint = Number(courseYears[filters.course]);
+            const courseYearsHint = getEffectiveCourseDuration(filters.college, filters.course, filters.branch) || Number(courseYears[filters.course]);
             let years = [...yearsSet].sort((a, b) => a - b);
-            if (Number.isFinite(courseYearsHint) && courseYearsHint > 0) {
+            if (selectedYears.length > 0) {
+                years = selectedYears;
+            } else if (Number.isFinite(courseYearsHint) && courseYearsHint > 0) {
                 years = Array.from({ length: courseYearsHint }, (_, i) => i + 1);
             } else if (years.length === 0) {
                 years = [1, 2, 3, 4];
@@ -1015,6 +1143,7 @@ const OverallConcession = () => {
             if (filters.course)  filterParts.push(filters.course);
             if (filters.branch)  filterParts.push(filters.branch);
             if (filters.batch)   filterParts.push(`Batch ${filters.batch}`);
+            if (selectedYears.length > 0) filterParts.push(`Years: ${selectedYears.map(yr => `${yrSfx(yr)} Year`).join(', ')}`);
             if (viewQuotaFilter) filterParts.push(`Quota: ${viewQuotaFilter}`);
             if (viewSelectedFeeHeads.length > 0) {
                 filterParts.push(`Fee Heads: ${viewSelectedFeeHeads.map(getFeeHeadName).join(', ')}`);
@@ -1308,8 +1437,9 @@ const OverallConcession = () => {
             const fileCollege = (filters.college || 'College').replace(/[^a-zA-Z0-9_-]/g, '_');
             const fileCourse = (filters.course || 'Course').replace(/[^a-zA-Z0-9_-]/g, '_');
             const fileBatch = (filters.batch || 'Batch').replace(/[^a-zA-Z0-9_-]/g, '_');
+            const fileYear = selectedYears.length > 0 ? `_${selectedYears.map(yr => yrSfx(yr)).join('_')}Yr` : '';
             const fileScope = mode === 'revised' ? 'RevisedOnly' : 'All';
-            const fileName = `Overall_Concessions_${fileCollege}_${fileCourse}_${fileBatch}_${fileScope}${includeNormalFees ? '_Combined' : ''}.xlsx`;
+            const fileName = `Overall_Concessions_${fileCollege}_${fileCourse}_${fileBatch}${fileYear}_${fileScope}${includeNormalFees ? '_Combined' : ''}.xlsx`;
 
             XLSX.writeFile(wb, fileName);
             setDownloadModalOpen(false);
@@ -2333,7 +2463,7 @@ const OverallConcession = () => {
                                                     </div>
                                                 ) : (
                                                     <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm bg-white">
-                                                        <div className="overflow-x-auto w-full">
+                                                        <div className="overflow-x-auto w-full rounded-b-xl">
                                                             <table className="w-full text-xs text-left border-collapse table-fixed">
                                                                 <colgroup>
                                                                     <col className="w-[168px]" /><col className="w-[118px]" />
@@ -2451,15 +2581,9 @@ const OverallConcession = () => {
                         VIEW OVERVIEW TAB
                     ══════════════════════════════════════════════════ */}
                     {activeTab === 'view' && canView && (() => {
-                        const hasConcessionInSelectedHeads = (s) => {
-                            if (viewSelectedFeeHeads.length === 0) {
-                                return (s.revisedFees || []).length > 0;
-                            }
-                            return (s.revisedFees || []).some(rf => {
-                                const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                                return viewSelectedFeeHeads.includes(fhId);
-                            });
-                        };
+                        const selectedYears = [...viewSelectedYears].sort((a, b) => a - b);
+                        const hasYrFilter = selectedYears.length > 0;
+                        const hasConcessionInSelectedHeads = (s) => studentHasRevisedInScope(s, selectedYears);
 
                         const quotaFilteredStudents = getViewQuotaFilteredStudents(students);
                         const revisedCount = quotaFilteredStudents.filter(hasConcessionInSelectedHeads).length;
@@ -2486,11 +2610,12 @@ const OverallConcession = () => {
                             return viewSortDir === 'asc' ? (valA > valB ? 1 : -1) : (valB > valA ? 1 : -1);
                         });
 
-                        // Calculate global popularity of fee heads across loaded students
+                        // Calculate global popularity of fee heads across loaded students (scoped to selectedYears when active)
                         const feeHeadPopularity = {};
                         const unionFeeHeads = [];
                         sortedViewStudents.forEach(s => {
                             (s.revisedFees || []).forEach(rf => {
+                                if (hasYrFilter && !selectedYears.includes(Number(rf.studentYear))) return;
                                 const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
                                 if (fhId) {
                                     feeHeadPopularity[fhId] = (feeHeadPopularity[fhId] || 0) + 1;
@@ -2501,6 +2626,7 @@ const OverallConcession = () => {
                             });
                             if (includeNormalFees) {
                                 (s.standardFees || []).forEach(sf => {
+                                    if (hasYrFilter && !selectedYears.includes(Number(sf.studentYear))) return;
                                     const fhId = normalizeFeeHeadId(sf.feeHeadId);
                                     if (fhId) {
                                         feeHeadPopularity[fhId] = (feeHeadPopularity[fhId] || 0) + 1;
@@ -2524,8 +2650,8 @@ const OverallConcession = () => {
 
                         return (
                         <>
-                        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden animate-fadeIn">
-                            <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="bg-white border border-slate-200 rounded-xl shadow-sm animate-fadeIn">
+                            <div className="bg-slate-50 border-b border-slate-200 rounded-t-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                                 <div className="flex items-center gap-3 flex-wrap">
                                     <h2 className="text-sm font-bold text-slate-800">Concessions Overview Roster</h2>
                                     <span className="text-xs text-slate-500 font-semibold">
@@ -2535,13 +2661,37 @@ const OverallConcession = () => {
                                     </span>
                                 </div>
 
-                                <div className="flex items-center gap-3 flex-wrap">
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                    <div className="relative" ref={viewYearDropRef}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setViewYearDropOpen(prev => !prev)}
+                                            aria-label="Filter by academic year"
+                                            title="Filter overview and report by academic year"
+                                            className={`flex items-center justify-between gap-2 min-w-[125px] px-3 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer shadow-xs ${
+                                                selectedYears.length > 0
+                                                    ? 'bg-blue-50 border-blue-300 text-blue-700 font-bold'
+                                                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:text-slate-900'
+                                            }`}
+                                        >
+                                            <span className="truncate">
+                                                {selectedYears.length === 0
+                                                    ? 'All Years'
+                                                    : selectedYears.length === 1
+                                                    ? `${getYearSuffix(selectedYears[0])} Year`
+                                                    : `${selectedYears.map(yr => getYearSuffix(yr)).join(', ')} Yr`}
+                                            </span>
+                                            <ChevronDown size={14} className={`transition-transform text-slate-500 shrink-0 ${viewYearDropOpen ? 'rotate-180' : ''}`} />
+                                        </button>
+                                        {viewYearDropOpen && renderYearDropdown()}
+                                    </div>
+
                                     {quotaFilteredStudents.length > 0 && (
-                                        <div className="flex bg-slate-200/80 p-1 rounded-xl border border-slate-300/40">
+                                        <div className="flex bg-slate-200/80 p-0.5 rounded-lg border border-slate-300/40">
                                             <button
                                                 type="button"
                                                 onClick={() => setViewListMode('all')}
-                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
                                                     viewListMode === 'all'
                                                         ? 'bg-white text-blue-600 shadow-sm'
                                                         : 'text-slate-600 hover:text-slate-800'
@@ -2552,7 +2702,7 @@ const OverallConcession = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => setViewListMode('revised')}
-                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
                                                     viewListMode === 'revised'
                                                         ? 'bg-white text-emerald-600 shadow-sm'
                                                         : 'text-slate-600 hover:text-slate-800'
@@ -2563,7 +2713,7 @@ const OverallConcession = () => {
                                         </div>
                                     )}
 
-                                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer select-none px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg shadow-xs hover:border-slate-300 transition" title="Toggle normal fee structure heads in overview and downloads">
+                                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer select-none px-3 py-2 bg-white border border-slate-200 rounded-lg shadow-xs hover:border-slate-300 transition" title="Toggle normal fee structure heads in overview and downloads">
                                         <input
                                             type="checkbox"
                                             checked={includeNormalFees}
@@ -2618,7 +2768,7 @@ const OverallConcession = () => {
                                 </div>
                             )}
 
-                            <div className="overflow-x-auto w-full">
+                            <div className="overflow-x-auto w-full rounded-b-xl">
                                 <table className="w-full text-xs text-left border-collapse min-w-[800px]">
                                     <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 font-semibold text-[10px] uppercase">
                                         <tr>
@@ -2685,6 +2835,7 @@ const OverallConcession = () => {
                                                     const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
                                                     if (!fhId) return;
                                                     const yr = Number(rf.studentYear);
+                                                    if (hasYrFilter && !selectedYears.includes(yr)) return;
                                                     if (Number.isFinite(yr) && yr > 0) yearsSet.add(yr);
                                                     if (!byHead[fhId]) {
                                                         byHead[fhId] = {
@@ -2708,6 +2859,7 @@ const OverallConcession = () => {
                                                         const fhId = normalizeFeeHeadId(sf.feeHeadId);
                                                         if (!fhId) return;
                                                         const yr = Number(sf.studentYear);
+                                                        if (hasYrFilter && !selectedYears.includes(yr)) return;
                                                         if (Number.isFinite(yr) && yr > 0) yearsSet.add(yr);
                                                         if (!standardByHead[fhId]) standardByHead[fhId] = {};
                                                         standardByHead[fhId][yr] = Number(sf.amount ?? 0);
@@ -2715,19 +2867,27 @@ const OverallConcession = () => {
                                                 }
 
                                                 const years = [...yearsSet].sort((a, b) => a - b);
-                                                const courseDur = courseYears[s.course] || (years.length ? Math.max(...years) : 0);
-                                                const displayYears = courseDur > 0
+                                                const courseDur = getEffectiveCourseDuration(s.college, s.course, s.branch) || (years.length ? Math.max(...years) : 0);
+                                                const allDisplayYears = courseDur > 0
                                                     ? Array.from({ length: courseDur }, (_, i) => i + 1)
                                                     : years;
-                                                const hasConcessions = (s.revisedFees || []).some(rf => {
-                                                    const fhId = resolveRevisedFeeHeadId(rf) || normalizeFeeHeadId(rf.feeHeadId);
-                                                    return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(fhId);
-                                                });
+                                                const displayYears = hasYrFilter ? selectedYears : allDisplayYears;
+                                                const hasConcessions = studentHasRevisedInScope(s, selectedYears);
                                                 const hasStandard = includeNormalFees && (s.standardFees || []).some(sf => {
+                                                    if (hasYrFilter && !selectedYears.includes(Number(sf.studentYear))) return false;
                                                     const fhId = normalizeFeeHeadId(sf.feeHeadId);
                                                     return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(fhId);
                                                 });
-                                                const hasDisplayData = hasConcessions || hasStandard;
+                                                const hasYearMerit = hasYrFilter
+                                                    ? (s.meritStatusRecords || s.merit_status || []).some(m => selectedYears.includes(Number(m.student_year)) && String(m.merit_status || '').trim() !== '')
+                                                    : false;
+                                                const hasAnyYearData = hasYrFilter
+                                                    ? (studentHasRevisedInScope(s, []) || (includeNormalFees && (s.standardFees || []).some(sf => {
+                                                        const fhId = normalizeFeeHeadId(sf.feeHeadId);
+                                                        return viewSelectedFeeHeads.length === 0 || viewSelectedFeeHeads.includes(fhId);
+                                                    })))
+                                                    : false;
+                                                const hasDisplayData = hasConcessions || hasStandard || hasYearMerit || hasAnyYearData;
 
                                                 return (
                                                     <tr key={s.admission_number} className="hover:bg-slate-50/30 align-top">
