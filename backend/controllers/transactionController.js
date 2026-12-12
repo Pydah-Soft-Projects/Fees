@@ -532,7 +532,25 @@ const previewSequence = async (req, res) => {
       return res.status(400).json({ message: 'studentId is required' });
     }
 
-    const setting = await Setting.findOne();
+    const validFeeHeadIds = Array.isArray(feeHeadIds) ? feeHeadIds.filter(Boolean) : [];
+
+    // Run independent lookups in parallel to minimize latency
+    const [setting, studentInfoRows, feeGroups] = await Promise.all([
+      Setting.findOne().lean(),
+      db.query(
+        `SELECT s.college, s.course, cl.code AS collegeCode, c.code AS courseCode
+         FROM students s
+         LEFT JOIN colleges cl ON cl.name = s.college
+         LEFT JOIN courses c ON c.name = s.course AND (c.college_id = cl.id OR cl.id IS NULL)
+         WHERE s.admission_number = ?
+         LIMIT 1`,
+        [studentId]
+      ).then(([rows]) => rows),
+      validFeeHeadIds.length > 0
+        ? FeeGroup.find({ feeHeads: { $in: validFeeHeadIds } }).lean()
+        : Promise.resolve([])
+    ]);
+
     const enableCustom = setting ? setting.enableCustomReceiptSequence : false;
     const separator = setting ? setting.receiptSequenceSeparator : '/';
     const padding = setting ? setting.receiptSequencePadding : 5;
@@ -547,59 +565,17 @@ const previewSequence = async (req, res) => {
     let collegeCode = 'GEN';
     let courseCode = 'GEN';
 
-    const [studentRows] = await db.query(
-      'SELECT college, course FROM students WHERE admission_number = ?',
-      [studentId]
-    );
-    if (studentRows && studentRows.length > 0) {
-      const studentCollege = studentRows[0].college;
-      const studentCourse = studentRows[0].course;
-
-      if (studentCollege) {
-        const [collegeRows] = await db.query(
-          'SELECT id, code FROM colleges WHERE name = ?',
-          [studentCollege]
-        );
-        let collegeId = null;
-        if (collegeRows && collegeRows.length > 0) {
-          collegeCode = (collegeRows[0].code || 'GEN').toUpperCase().trim();
-          collegeId = collegeRows[0].id;
-        } else {
-          collegeCode = studentCollege.toUpperCase().trim();
-        }
-
-        if (studentCourse) {
-          let courseRows = [];
-          if (collegeId) {
-            [courseRows] = await db.query(
-              'SELECT code FROM courses WHERE name = ? AND college_id = ?',
-              [studentCourse, collegeId]
-            );
-          }
-          if (courseRows.length === 0) {
-            [courseRows] = await db.query(
-              'SELECT code FROM courses WHERE name = ?',
-              [studentCourse]
-            );
-          }
-          if (courseRows && courseRows.length > 0 && courseRows[0].code) {
-            courseCode = courseRows[0].code.toUpperCase().trim();
-          } else {
-            courseCode = studentCourse.toUpperCase().trim();
-          }
-        }
-      } else {
-        if (studentCourse) {
-          const [courseRows] = await db.query(
-            'SELECT code FROM courses WHERE name = ?',
-            [studentCourse]
-          );
-          if (courseRows && courseRows.length > 0 && courseRows[0].code) {
-            courseCode = courseRows[0].code.toUpperCase().trim();
-          } else {
-            courseCode = studentCourse.toUpperCase().trim();
-          }
-        }
+    if (studentInfoRows && studentInfoRows.length > 0) {
+      const row = studentInfoRows[0];
+      if (row.collegeCode) {
+        collegeCode = row.collegeCode.toUpperCase().trim();
+      } else if (row.college) {
+        collegeCode = row.college.toUpperCase().trim();
+      }
+      if (row.courseCode) {
+        courseCode = row.courseCode.toUpperCase().trim();
+      } else if (row.course) {
+        courseCode = row.course.toUpperCase().trim();
       }
     }
 
@@ -607,17 +583,12 @@ const previewSequence = async (req, res) => {
     const distinctGroupCodes = new Set();
     const resolvedHeads = [];
 
-    if (feeHeadIds && Array.isArray(feeHeadIds) && feeHeadIds.length > 0) {
-      for (const fhId of feeHeadIds) {
-        let groupCode = 'GEN';
-        let groupName = 'General';
-        if (fhId) {
-          const feeGroup = await FeeGroup.findOne({ feeHeads: fhId });
-          if (feeGroup && feeGroup.code) {
-            groupCode = feeGroup.code.toUpperCase().trim();
-            groupName = feeGroup.name;
-          }
-        }
+    if (validFeeHeadIds.length > 0) {
+      for (const fhId of validFeeHeadIds) {
+        const fhStr = String(fhId);
+        const feeGroup = feeGroups.find(g => Array.isArray(g.feeHeads) && g.feeHeads.some(id => String(id) === fhStr));
+        const groupCode = (feeGroup && feeGroup.code) ? feeGroup.code.toUpperCase().trim() : 'GEN';
+        const groupName = (feeGroup && feeGroup.code) ? feeGroup.name : 'General';
         resolvedHeads.push({ id: fhId, groupCode, groupName });
         distinctGroupCodes.add(groupCode);
       }
@@ -625,8 +596,18 @@ const previewSequence = async (req, res) => {
       distinctGroupCodes.add('GEN');
     }
 
-    for (const groupCode of distinctGroupCodes) {
-      const seq = await ReceiptSequence.findOne({ collegeCode, courseCode, groupCode, financialYear });
+    const groupCodeList = Array.from(distinctGroupCodes);
+    const existingSeqs = await ReceiptSequence.find({
+      collegeCode,
+      courseCode,
+      groupCode: { $in: groupCodeList },
+      financialYear
+    }).lean();
+
+    const seqByGroup = new Map(existingSeqs.map(s => [s.groupCode, s]));
+
+    for (const groupCode of groupCodeList) {
+      const seq = seqByGroup.get(groupCode);
       const nextNum = seq ? seq.nextNumber + 1 : 1;
       const paddedNum = String(nextNum).padStart(padding, '0');
       const previewText = `${collegeCode}${separator}${courseCode}${separator}${groupCode}${separator}${paddedNum}`;
