@@ -6,6 +6,7 @@ import Sidebar from './Sidebar';
 import ReceiptTemplate from '../components/ReceiptTemplate';
 import { printHtmlDocument } from '../utils/printService';
 import { getFeeCollectionCache, setFeeCollectionCache, getOrCreateFeeCollectionFetch } from '../lib/feeCollectionCache';
+import { initiatePpgPayment } from '../utils/PpgCheckout';
 
 const fmtAmount = (value) => Number(value ?? 0).toLocaleString('en-IN');
 
@@ -1071,7 +1072,26 @@ const FeeCollection = () => {
                 ? resolveConfigForProceeding(selectedProcForBank)
                 : null;
 
-            if (paymentForm.paymentMode === 'RTF') {
+            if (paymentForm.paymentMode === 'Payment Gateway') {
+                const totalPay = validRows.reduce((sum, r) => sum + Number(r.amount), 0);
+                if (totalPay <= 0) {
+                    showToastMessage('Please enter a payment amount greater than ₹0 for Payment Gateway.', 'error');
+                    return;
+                }
+                if (paymentCategory === 'Split') {
+                    const overflowRows = validRows.filter(row => (Number(perRowSplitCash[row.id]) || 0) > Number(row.amount));
+                    if (overflowRows.length > 0) {
+                        showToastMessage('Cash amount exceeds fee amount in one or more rows. Please correct before proceeding.', 'error');
+                        return;
+                    }
+                    const totalCashEntered = validRows.reduce((sum, row) => sum + (Number(perRowSplitCash[row.id]) || 0), 0);
+                    const totalBankEntered = totalSelectedAmount - totalCashEntered;
+                    if (totalCashEntered <= 0 || totalBankEntered <= 0) {
+                        showToastMessage('Each split must have both a Cash and Payment Gateway portion.', 'error');
+                        return;
+                    }
+                }
+            } else if (paymentForm.paymentMode === 'RTF') {
                 if (!paymentForm.proceedingId) {
                     showToastMessage('Please select a proceeding for RTF payment.', 'error');
                     return;
@@ -1195,6 +1215,248 @@ const FeeCollection = () => {
     };
 
     // Step 2: Actual Submission
+    const submitTransactionsPayload = async (validRows, gatewayResult = null) => {
+        const ppgPaymentId = gatewayResult?.paymentId || gatewayResult?.data?.paymentId || '';
+        const isGatewayPayment = paymentForm.paymentMode === 'Payment Gateway' && Boolean(ppgPaymentId);
+        const todayStr = new Date().toLocaleDateString('en-CA');
+        let gatewayIdAssigned = false;
+
+        // Build Common Data
+        const commonData = {
+            studentId: student.admission_number,
+            studentName: student.student_name,
+            semester: student.current_semester,
+            studentYear: viewFilterYear !== 'ALL' ? Number(viewFilterYear) : student.current_year,
+            transactionType: 'DEBIT',
+            remarks: paymentForm.remarks,
+            paymentDate: paymentForm.paymentDate || todayStr,
+            collectedBy: JSON.parse(localStorage.getItem('user'))?.username || 'Unknown',
+            collectedByName: JSON.parse(localStorage.getItem('user'))?.name || 'Unknown'
+        };
+
+        // Payment Mode Details
+        if (paymentCategory === 'Cash') {
+            commonData.paymentMode = 'Cash';
+        } else if (paymentCategory === 'Bank') {
+            commonData.paymentMode = paymentForm.paymentMode;
+            commonData.instrumentDate = paymentForm.instrumentDate;
+            commonData.referenceDate = isGatewayPayment ? (paymentForm.referenceDate || todayStr) : paymentForm.referenceDate;
+            const bankConfig = isGatewayPayment ? null : resolvePaymentBankConfig();
+            if (bankConfig) {
+                commonData.paymentConfigId = bankConfig._id;
+                commonData.depositedToAccount = bankConfig.account_name;
+                commonData.bankName = bankConfig.bank_name || paymentForm.bankName;
+            } else if (!isGatewayPayment) {
+                commonData.paymentConfigId = paymentForm.paymentConfigId;
+                commonData.bankName = paymentForm.bankName;
+            }
+            commonData.referenceNo = isGatewayPayment
+                ? ppgPaymentId
+                : (paymentForm.paymentMode === 'RTF' && paymentForm.proceedingId
+                    ? (paymentForm.referenceNo || availableProceedings.find(p => p._id === paymentForm.proceedingId)?.proceedingNumber || '')
+                    : paymentForm.referenceNo);
+            if (paymentForm.paymentMode === 'RTF') {
+                commonData.proceedingId = paymentForm.proceedingId;
+            }
+        }
+
+        // Create Batch Array
+        let batchTransactions = [];
+        const excessFeeHeadId = receiptSettings?.excessFeeHead;
+
+        if (paymentCategory === 'Split') {
+            const overflowRows = validRows.filter(row => {
+                const cash = Number(perRowSplitCash[row.id]) || 0;
+                return cash > Number(row.amount);
+            });
+            if (overflowRows.length > 0) {
+                showToastMessage("Cash amount exceeds fee amount in one or more rows. Please correct before proceeding.", 'error');
+                return false;
+            }
+
+            const totalCashEntered = validRows.reduce((sum, row) => sum + (Number(perRowSplitCash[row.id]) || 0), 0);
+            const totalBankEntered = totalSelectedAmount - totalCashEntered;
+            if (totalCashEntered <= 0 || totalBankEntered <= 0) {
+                showToastMessage("Each split must have both a Cash and Bank portion. Enter cash amounts for at least one fee head.", 'error');
+                return false;
+            }
+
+            validRows.forEach(row => {
+                const selectedFee = feeDetails.find(f => f._id === row.feeHeadId);
+                const rowTotal = Number(row.amount);
+                const rowCashAmount = Number(perRowSplitCash[row.id]) || 0;
+                const rowBankAmount = rowTotal - rowCashAmount;
+
+                const due = selectedFee ? (Number(selectedFee.dueAmount) || 0) : Infinity;
+                const isExcess = selectedFee && rowTotal > due;
+                const surplus = isExcess ? (rowTotal - due) : 0;
+
+                let targetCash = rowCashAmount;
+                let targetBank = rowBankAmount;
+                let excessCash = 0;
+                let excessBank = 0;
+
+                if (isExcess && excessFeeHeadId) {
+                    excessCash = Math.min(surplus, rowCashAmount);
+                    excessBank = surplus - excessCash;
+                    targetCash = rowCashAmount - excessCash;
+                    targetBank = rowBankAmount - excessBank;
+                }
+
+                const baseFeeRemarks = (selectedFee && selectedFee.remarks)
+                    ? String(selectedFee.remarks).split('\n')[0].trim()
+                    : '';
+
+                const baseData = {
+                    ...commonData,
+                    feeHeadId: selectedFee ? selectedFee.feeHeadId : row.feeHeadId,
+                    studentYear: selectedFee ? selectedFee.studentYear : commonData.studentYear,
+                    semester: selectedFee ? selectedFee.semester : commonData.semester,
+                    remarks: commonData.remarks
+                        ? (baseFeeRemarks ? `${baseFeeRemarks} - ${commonData.remarks}` : commonData.remarks)
+                        : baseFeeRemarks
+                };
+
+                const excessBaseData = (isExcess && excessFeeHeadId) ? {
+                    ...commonData,
+                    feeHeadId: excessFeeHeadId,
+                    remarks: commonData.remarks ? `Excess Payment - ${commonData.remarks}` : 'Excess Payment'
+                } : null;
+
+                const buildSplitBankItem = (base, amt) => {
+                    const bankConfig = isGatewayPayment ? null : resolvePaymentBankConfig();
+                    const bankData = {
+                        ...base,
+                        amount: amt,
+                        paymentMode: paymentForm.paymentMode,
+                        instrumentDate: paymentForm.instrumentDate,
+                        referenceDate: isGatewayPayment ? (paymentForm.referenceDate || todayStr) : paymentForm.referenceDate,
+                        paymentConfigId: isGatewayPayment ? '' : (bankConfig?._id || paymentForm.paymentConfigId),
+                        depositedToAccount: isGatewayPayment ? '' : (bankConfig?.account_name || ''),
+                        bankName: isGatewayPayment ? '' : (bankConfig?.bank_name || paymentForm.bankName),
+                        referenceNo: isGatewayPayment
+                            ? ppgPaymentId
+                            : (paymentForm.paymentMode === 'RTF' && paymentForm.proceedingId
+                                ? (paymentForm.referenceNo || availableProceedings.find(p => p._id === paymentForm.proceedingId)?.proceedingNumber || '')
+                                : paymentForm.referenceNo)
+                    };
+                    if (isGatewayPayment && !gatewayIdAssigned) {
+                        bankData.gatewayPaymentId = ppgPaymentId;
+                        gatewayIdAssigned = true;
+                    }
+                    if (paymentForm.paymentMode === 'RTF') {
+                        bankData.proceedingId = paymentForm.proceedingId;
+                    }
+                    return bankData;
+                };
+
+                if (targetCash > 0) {
+                    batchTransactions.push({
+                        ...baseData,
+                        amount: targetCash,
+                        paymentMode: 'Cash'
+                    });
+                }
+
+                if (targetBank > 0) {
+                    batchTransactions.push(buildSplitBankItem(baseData, targetBank));
+                }
+
+                if (excessCash > 0 && excessBaseData) {
+                    batchTransactions.push({
+                        ...excessBaseData,
+                        amount: excessCash,
+                        paymentMode: 'Cash'
+                    });
+                }
+
+                if (excessBank > 0 && excessBaseData) {
+                    batchTransactions.push(buildSplitBankItem(excessBaseData, excessBank));
+                }
+            });
+        } else {
+            validRows.forEach(row => {
+                const selectedFee = feeDetails.find(f => f._id === row.feeHeadId);
+                const rowTotal = Number(row.amount);
+                const due = selectedFee ? (Number(selectedFee.dueAmount) || 0) : Infinity;
+                const isExcess = selectedFee && rowTotal > due;
+                const targetAmount = isExcess ? due : rowTotal;
+                const surplus = isExcess ? (rowTotal - due) : 0;
+
+                const baseFeeRemarks = (selectedFee && selectedFee.remarks)
+                    ? String(selectedFee.remarks).split('\n')[0].trim()
+                    : '';
+
+                if (targetAmount > 0) {
+                    const item = {
+                        ...commonData,
+                        feeHeadId: selectedFee ? selectedFee.feeHeadId : row.feeHeadId,
+                        studentYear: selectedFee ? selectedFee.studentYear : commonData.studentYear,
+                        semester: selectedFee ? selectedFee.semester : commonData.semester,
+                        amount: targetAmount,
+                        remarks: commonData.remarks
+                            ? (baseFeeRemarks ? `${baseFeeRemarks} - ${commonData.remarks}` : commonData.remarks)
+                            : baseFeeRemarks
+                    };
+                    if (isGatewayPayment && !gatewayIdAssigned) {
+                        item.gatewayPaymentId = ppgPaymentId;
+                        gatewayIdAssigned = true;
+                    }
+                    batchTransactions.push(item);
+                }
+
+                if (surplus > 0 && excessFeeHeadId) {
+                    const excessItem = {
+                        ...commonData,
+                        feeHeadId: excessFeeHeadId,
+                        amount: surplus,
+                        remarks: commonData.remarks ? `Excess Payment - ${commonData.remarks}` : 'Excess Payment'
+                    };
+                    if (isGatewayPayment && !gatewayIdAssigned) {
+                        excessItem.gatewayPaymentId = ppgPaymentId;
+                        gatewayIdAssigned = true;
+                    }
+                    batchTransactions.push(excessItem);
+                }
+            });
+        }
+
+        // Send as { transactions: [...] } to match Backend Batch Interface
+        const res = await api.post(`/transactions`, {
+            transactions: batchTransactions
+        });
+
+        // Success!!
+        const responseData = res.data;
+        setLastTransaction(responseData);
+        setRelatedTransactions(responseData.relatedTransactions || [responseData]);
+
+        setShowConfirmModal(false); // Close Confirm
+        setShowReceiptModal(true); // Show Receipt
+
+        // Refresh Data
+        await fetchStudentData(student);
+        setFeeRows([{ id: Date.now(), feeHeadId: '', amount: '' }]); // Reset to 1 empty row
+
+        // Refresh recent transactions list
+        try {
+            const recentRes = await api.get(`/transactions/recent`);
+            setRecentTransactions(recentRes.data || []);
+        } catch (e) {
+            console.error("Failed to refresh recent transactions", e);
+        }
+
+        setPaymentForm(prev => ({
+            ...prev,
+            remarks: '',
+            amount: '',
+            bankName: '', instrumentDate: '', referenceNo: '', referenceDate: '',
+            paymentDate: new Date().toLocaleDateString('en-CA')
+        }));
+
+        return true;
+    };
+
     const confirmAndPay = async () => {
         setIsProcessing(true);
         try {
@@ -1252,248 +1514,75 @@ const FeeCollection = () => {
 
             const validRows = feeRows.filter(r => r.feeHeadId && r.amount !== '' && Number(r.amount) >= 0);
 
-            // Build Common Data
-            const commonData = {
-                studentId: student.admission_number,
-                studentName: student.student_name,
-                semester: student.current_semester,
-                studentYear: viewFilterYear !== 'ALL' ? Number(viewFilterYear) : student.current_year,
-                transactionType: 'DEBIT',
-                remarks: paymentForm.remarks,
-                paymentDate: paymentForm.paymentDate || new Date().toLocaleDateString('en-CA'),
-                collectedBy: JSON.parse(localStorage.getItem('user'))?.username || 'Unknown',
-                collectedByName: JSON.parse(localStorage.getItem('user'))?.name || 'Unknown'
-            };
-
-            // Payment Mode Details
-            if (paymentCategory === 'Cash') {
-                commonData.paymentMode = 'Cash';
-            } else if (paymentCategory === 'Bank') {
-                commonData.paymentMode = paymentForm.paymentMode;
-                commonData.instrumentDate = paymentForm.instrumentDate;
-                commonData.referenceDate = paymentForm.referenceDate;
-                const bankConfig = resolvePaymentBankConfig();
-                if (bankConfig) {
-                    commonData.paymentConfigId = bankConfig._id;
-                    commonData.depositedToAccount = bankConfig.account_name;
-                    commonData.bankName = bankConfig.bank_name || paymentForm.bankName;
-                } else {
-                    commonData.paymentConfigId = paymentForm.paymentConfigId;
-                    commonData.bankName = paymentForm.bankName;
+            if ((paymentCategory === 'Bank' || paymentCategory === 'Split') && paymentForm.paymentMode === 'Payment Gateway') {
+                let gatewayAmount = 0;
+                if (paymentCategory === 'Bank') {
+                    gatewayAmount = validRows.reduce((sum, r) => sum + Number(r.amount), 0);
+                } else if (paymentCategory === 'Split') {
+                    const overflowRows = validRows.filter(row => (Number(perRowSplitCash[row.id]) || 0) > Number(row.amount));
+                    if (overflowRows.length > 0) {
+                        showToastMessage("Cash amount exceeds fee amount in one or more rows. Please correct before proceeding.", 'error');
+                        setIsProcessing(false);
+                        return;
+                    }
+                    const totalCashEntered = validRows.reduce((sum, row) => sum + (Number(perRowSplitCash[row.id]) || 0), 0);
+                    const totalBankEntered = totalSelectedAmount - totalCashEntered;
+                    if (totalCashEntered <= 0 || totalBankEntered <= 0) {
+                        showToastMessage("Each split must have both a Cash and Payment Gateway portion.", 'error');
+                        setIsProcessing(false);
+                        return;
+                    }
+                    gatewayAmount = totalBankEntered;
                 }
-                commonData.referenceNo = paymentForm.paymentMode === 'RTF' && paymentForm.proceedingId
-                    ? (paymentForm.referenceNo || availableProceedings.find(p => p._id === paymentForm.proceedingId)?.proceedingNumber || '')
-                    : paymentForm.referenceNo;
-                if (paymentForm.paymentMode === 'RTF') {
-                    commonData.proceedingId = paymentForm.proceedingId;
-                }
-            } else if (paymentCategory === 'Split') {
-                // Split logic handled during batch mapping
-            }
 
-            // Create Batch Array
-            let batchTransactions = [];
-            const excessFeeHeadId = receiptSettings?.excessFeeHead;
-
-            if (paymentCategory === 'Split') {
-                // Validate per-row split entries
-                const overflowRows = validRows.filter(row => {
-                    const cash = Number(perRowSplitCash[row.id]) || 0;
-                    return cash > Number(row.amount);
-                });
-                if (overflowRows.length > 0) {
-                    showToastMessage("Cash amount exceeds fee amount in one or more rows. Please correct before proceeding.", 'error');
+                if (gatewayAmount <= 0) {
+                    showToastMessage('Payment Gateway amount must be greater than ₹0.', 'error');
                     setIsProcessing(false);
                     return;
                 }
 
-                const totalCashEntered = validRows.reduce((sum, row) => sum + (Number(perRowSplitCash[row.id]) || 0), 0);
-                const totalBankEntered = totalSelectedAmount - totalCashEntered;
-                if (totalCashEntered <= 0 || totalBankEntered <= 0) {
-                    showToastMessage("Each split must have both a Cash and Bank portion. Enter cash amounts for at least one fee head.", 'error');
-                    setIsProcessing(false);
-                    return;
-                }
-
-                validRows.forEach(row => {
-                    const selectedFee = feeDetails.find(f => f._id === row.feeHeadId);
-                    const rowTotal = Number(row.amount);
-                    const rowCashAmount = Number(perRowSplitCash[row.id]) || 0;
-                    const rowBankAmount = rowTotal - rowCashAmount;
-
-                    const due = selectedFee ? (Number(selectedFee.dueAmount) || 0) : Infinity;
-                    const isExcess = selectedFee && rowTotal > due;
-                    const surplus = isExcess ? (rowTotal - due) : 0;
-
-                    let targetCash = rowCashAmount;
-                    let targetBank = rowBankAmount;
-                    let excessCash = 0;
-                    let excessBank = 0;
-
-                    if (isExcess && excessFeeHeadId) {
-                        excessCash = Math.min(surplus, rowCashAmount);
-                        excessBank = surplus - excessCash;
-                        targetCash = rowCashAmount - excessCash;
-                        targetBank = rowBankAmount - excessBank;
-                    }
-
-                    const baseFeeRemarks = (selectedFee && selectedFee.remarks)
-                        ? String(selectedFee.remarks).split('\n')[0].trim()
-                        : '';
-
-                    const baseData = {
-                        ...commonData,
-                        feeHeadId: selectedFee ? selectedFee.feeHeadId : row.feeHeadId,
-                        studentYear: selectedFee ? selectedFee.studentYear : commonData.studentYear,
-                        semester: selectedFee ? selectedFee.semester : commonData.semester,
-                        remarks: commonData.remarks
-                            ? (baseFeeRemarks ? `${baseFeeRemarks} - ${commonData.remarks}` : commonData.remarks)
-                            : baseFeeRemarks
-                    };
-
-                    const excessBaseData = (isExcess && excessFeeHeadId) ? {
-                        ...commonData,
-                        feeHeadId: excessFeeHeadId,
-                        remarks: commonData.remarks ? `Excess Payment - ${commonData.remarks}` : 'Excess Payment'
-                    } : null;
-
-                    // Push Target Cash transaction if > 0
-                    if (targetCash > 0) {
-                        batchTransactions.push({
-                            ...baseData,
-                            amount: targetCash,
-                            paymentMode: 'Cash'
-                        });
-                    }
-
-                    // Push Target Bank transaction if > 0
-                    if (targetBank > 0) {
-                        const bankConfig = resolvePaymentBankConfig();
-                        const bankData = {
-                            ...baseData,
-                            amount: targetBank,
-                            paymentMode: paymentForm.paymentMode,
-                            instrumentDate: paymentForm.instrumentDate,
-                            referenceDate: paymentForm.referenceDate,
-                            paymentConfigId: bankConfig?._id || paymentForm.paymentConfigId,
-                            depositedToAccount: bankConfig?.account_name || '',
-                            bankName: bankConfig?.bank_name || paymentForm.bankName,
-                            referenceNo: paymentForm.paymentMode === 'RTF' && paymentForm.proceedingId
-                                ? (paymentForm.referenceNo || availableProceedings.find(p => p._id === paymentForm.proceedingId)?.proceedingNumber || '')
-                                : paymentForm.referenceNo
-                        };
-                        if (paymentForm.paymentMode === 'RTF') {
-                            bankData.proceedingId = paymentForm.proceedingId;
+                setShowConfirmModal(false);
+                await initiatePpgPayment({
+                    amountInRupees: gatewayAmount,
+                    collegeCode: student.college,
+                    courseCode: student.course,
+                    customerName: student.student_name,
+                    customerEmail: student.email || '',
+                    customerPhone: student.student_mobile || student.parent_mobile1 || '',
+                    studentId: student.admission_number,
+                    description: `Fee Payment - ${student.student_name} (${student.admission_number})`,
+                    notes: {
+                        admissionNumber: student.admission_number,
+                        paymentCategory
+                    },
+                    onSuccess: async (result) => {
+                        try {
+                            await submitTransactionsPayload(validRows, result);
+                        } catch (error) {
+                            console.error(error);
+                            const msg = error.response?.data?.message || 'Payment succeeded in gateway, but failed to record transaction';
+                            showToastMessage(msg, 'error');
+                        } finally {
+                            setIsProcessing(false);
                         }
-                        batchTransactions.push(bankData);
-                    }
-
-                    // Push Excess Cash transaction if > 0
-                    if (excessCash > 0 && excessBaseData) {
-                        batchTransactions.push({
-                            ...excessBaseData,
-                            amount: excessCash,
-                            paymentMode: 'Cash'
-                        });
-                    }
-
-                    // Push Excess Bank transaction if > 0
-                    if (excessBank > 0 && excessBaseData) {
-                        const bankConfig = resolvePaymentBankConfig();
-                        const bankData = {
-                            ...excessBaseData,
-                            amount: excessBank,
-                            paymentMode: paymentForm.paymentMode,
-                            instrumentDate: paymentForm.instrumentDate,
-                            referenceDate: paymentForm.referenceDate,
-                            paymentConfigId: bankConfig?._id || paymentForm.paymentConfigId,
-                            depositedToAccount: bankConfig?.account_name || '',
-                            bankName: bankConfig?.bank_name || paymentForm.bankName,
-                            referenceNo: paymentForm.paymentMode === 'RTF' && paymentForm.proceedingId
-                                ? (paymentForm.referenceNo || availableProceedings.find(p => p._id === paymentForm.proceedingId)?.proceedingNumber || '')
-                                : paymentForm.referenceNo
-                        };
-                        if (paymentForm.paymentMode === 'RTF') {
-                            bankData.proceedingId = paymentForm.proceedingId;
-                        }
-                        batchTransactions.push(bankData);
+                    },
+                    onFailure: (err) => {
+                        showToastMessage(err?.message || 'Payment failed', 'error');
+                        setIsProcessing(false);
+                    },
+                    onClose: () => {
+                        setIsProcessing(false);
                     }
                 });
-            } else {
-                validRows.forEach(row => {
-                    const selectedFee = feeDetails.find(f => f._id === row.feeHeadId);
-                    const rowTotal = Number(row.amount);
-                    const due = selectedFee ? (Number(selectedFee.dueAmount) || 0) : Infinity;
-                    const isExcess = selectedFee && rowTotal > due;
-                    const targetAmount = isExcess ? due : rowTotal;
-                    const surplus = isExcess ? (rowTotal - due) : 0;
-
-                    const baseFeeRemarks = (selectedFee && selectedFee.remarks)
-                        ? String(selectedFee.remarks).split('\n')[0].trim()
-                        : '';
-
-                    if (targetAmount > 0) {
-                        batchTransactions.push({
-                            ...commonData,
-                            feeHeadId: selectedFee ? selectedFee.feeHeadId : row.feeHeadId,
-                            studentYear: selectedFee ? selectedFee.studentYear : commonData.studentYear,
-                            semester: selectedFee ? selectedFee.semester : commonData.semester,
-                            amount: targetAmount,
-                            remarks: commonData.remarks
-                                ? (baseFeeRemarks ? `${baseFeeRemarks} - ${commonData.remarks}` : commonData.remarks)
-                                : baseFeeRemarks
-                        });
-                    }
-
-                    if (surplus > 0 && excessFeeHeadId) {
-                        batchTransactions.push({
-                            ...commonData,
-                            feeHeadId: excessFeeHeadId,
-                            amount: surplus,
-                            remarks: commonData.remarks ? `Excess Payment - ${commonData.remarks}` : 'Excess Payment'
-                        });
-                    }
-                });
+                return;
             }
 
-            // Send as { transactions: [...] } to match Backend Batch Interface
-            const res = await api.post(`/transactions`, {
-                transactions: batchTransactions
-            });
-
-            // Success!!
-            const responseData = res.data;
-            setLastTransaction(responseData);
-            setRelatedTransactions(responseData.relatedTransactions || [responseData]);
-
-            setShowConfirmModal(false); // Close Confirm
-            setShowReceiptModal(true); // Show Receipt
-
-            // Refresh Data
-            await fetchStudentData(student);
-            setFeeRows([{ id: Date.now(), feeHeadId: '', amount: '' }]); // Reset to 1 empty row
-
-            // Refresh recent transactions list
-            try {
-                const recentRes = await api.get(`/transactions/recent`);
-                setRecentTransactions(recentRes.data || []);
-            } catch (e) {
-                console.error("Failed to refresh recent transactions", e);
-            }
-
-            setPaymentForm(prev => ({
-                ...prev,
-                remarks: '',
-                amount: '',
-                bankName: '', instrumentDate: '', referenceNo: '', referenceDate: '',
-                paymentDate: new Date().toLocaleDateString('en-CA')
-            }));
-
+            await submitTransactionsPayload(validRows, null);
+            setIsProcessing(false);
         } catch (error) {
             console.error(error);
             const msg = error.response?.data?.message || 'Payment Failed';
             showToastMessage(msg, 'error');
-        } finally {
             setIsProcessing(false);
         }
     };
@@ -1829,7 +1918,7 @@ const FeeCollection = () => {
                                                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                                                 tx.paymentMode === 'Cash' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'
                                                             }`}>
-                                                                {tx.paymentMode}
+                                                                {tx.paymentMode === 'UPI' ? 'UPI Manual' : tx.paymentMode}
                                                             </span>
                                                         </td>
                                                         <td className="py-3 px-3 text-slate-400 font-mono">
@@ -2340,11 +2429,11 @@ const FeeCollection = () => {
                                         <div className="flex gap-1.5 text-[11px]">
                                             <select className="border border-gray-200 rounded-lg px-2 py-1 bg-white outline-none focus:ring-2 focus:ring-green-500 shadow-sm text-[11px]" value={historyFilter.mode} onChange={e => setHistoryFilter({ ...historyFilter, mode: e.target.value })}>
                                                 <option value="">All Modes</option>
-                                                <option>Cash</option>
-                                                <option>UPI</option>
-                                                <option>Cheque</option>
-                                                <option>DD</option>
-                                                <option>Waiver</option>
+                                                <option value="Cash">Cash</option>
+                                                <option value="UPI">UPI Manual</option>
+                                                <option value="Payment Gateway">Payment Gateway</option>
+                                                <option value="RTF">RTF</option>
+                                                <option value="Waiver">Waiver</option>
                                             </select>
                                             <select className="border border-gray-200 rounded-lg px-2 py-1 max-w-[150px] bg-white outline-none focus:ring-2 focus:ring-green-500 shadow-sm text-[11px]" value={historyFilter.feeHead} onChange={e => setHistoryFilter({ ...historyFilter, feeHead: e.target.value })}>
                                                 <option value="">All Fee Heads</option>
@@ -2708,7 +2797,8 @@ const FeeCollection = () => {
                                                                                     }
                                                                                 }}
                                                                             >
-                                                                                <option value="UPI">UPI / QR Scan</option>
+                                                                                <option value="UPI">UPI Manual</option>
+                                                                                {!isEditMode && <option value="Payment Gateway">Payment Gateway</option>}
                                                                                 <option value="RTF">RTF (Scholarship)</option>
                                                                             </select>
                                                                         </div>
@@ -2799,7 +2889,7 @@ const FeeCollection = () => {
                                                                             </div>
                                                                         )}
 
-                                                                        {/* Target Account — hidden dropdown for RTF; proceeding account only */}
+                                                                        {/* Target Account — hidden dropdown for RTF and Payment Gateway */}
                                                                         {paymentForm.paymentMode === 'RTF' ? (
                                                                             (() => {
                                                                                 const rtfProceeding = paymentForm.proceedingId
@@ -2828,6 +2918,15 @@ const FeeCollection = () => {
                                                                                     </div>
                                                                                 );
                                                                             })()
+                                                                        ) : paymentForm.paymentMode === 'Payment Gateway' ? (
+                                                                            <div className="w-full border border-indigo-200 bg-indigo-50/70 p-2.5 rounded-lg text-xs text-indigo-800 space-y-0.5">
+                                                                                <div className="font-bold flex items-center gap-1.5">
+                                                                                    <span>Pydah Payment Gateway (PPG)</span>
+                                                                                </div>
+                                                                                <p className="text-[11px] text-indigo-700">
+                                                                                    Online checkout will open when you proceed. Account routing is handled automatically for {student?.college || 'student college'} ({student?.course || 'course'}).
+                                                                                </p>
+                                                                            </div>
                                                                         ) : (
                                                                         <div>
                                                                             <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Target Account *</label>
@@ -3225,7 +3324,11 @@ const FeeCollection = () => {
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Mode:</span>
-                                        <span className="font-bold text-gray-800">{paymentForm.paymentMode}</span>
+                                        <span className="font-bold text-gray-800">
+                                            {paymentCategory === 'Split'
+                                                ? `Split (Cash + ${paymentForm.paymentMode === 'UPI' ? 'UPI Manual' : paymentForm.paymentMode})`
+                                                : (paymentForm.paymentMode === 'UPI' ? 'UPI Manual' : paymentForm.paymentMode)}
+                                        </span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Transaction Date:</span>
@@ -3540,7 +3643,7 @@ const TransactionRow = ({ transaction, allTransactions, student, totalDue, setti
             </td>
             <td className="py-1.5 px-3 text-center">
                 <span className="px-1.5 py-0.5 rounded text-[9px] border border-gray-200 bg-white text-gray-600">
-                    {transaction.paymentMode}
+                    {transaction.paymentMode === 'UPI' ? 'UPI Manual' : transaction.paymentMode}
                 </span>
                 {transaction.referenceNo && (
                     <div className="text-[9px] text-gray-500 mt-0.5 max-w-[100px] truncate mx-auto" title={`Ref No: ${transaction.referenceNo}`}>
