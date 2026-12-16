@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 
 const VerifyReceipt = () => {
-    const { receiptNumber } = useParams();
+    const { receiptNumber: paramReceipt } = useParams();
+    const location = useLocation();
+    const queryReceipt = new URLSearchParams(location.search).get('receipt');
+    const receiptNumber = (queryReceipt || paramReceipt || '').trim();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [data, setData] = useState(null);
@@ -12,10 +15,16 @@ const VerifyReceipt = () => {
         const fetchReceiptData = async () => {
             try {
                 setLoading(true);
-                const baseURL = import.meta.env.VITE_API_URL || window.location.origin;
-                const apiURL = baseURL.endsWith('/api')
-                    ? `${baseURL}/public/transactions/receipt/${receiptNumber}`
-                    : `${baseURL}/api/public/transactions/receipt/${receiptNumber}`;
+                setError(null);
+                const envApi = (import.meta.env.VITE_API_URL || '').trim();
+                let apiBase;
+                if (envApi.startsWith('http://') || envApi.startsWith('https://')) {
+                    apiBase = envApi.endsWith('/api') ? envApi : `${envApi.replace(/\/+$/, '')}/api`;
+                } else {
+                    const prefix = envApi || '/api';
+                    apiBase = `${window.location.origin}${prefix.startsWith('/') ? prefix : `/${prefix}`}`.replace(/\/+$/, '');
+                }
+                const apiURL = `${apiBase}/public/transactions/receipt?receiptNumber=${encodeURIComponent(receiptNumber)}`;
                 const res = await axios.get(apiURL);
                 setData(res.data);
                 setLoading(false);
@@ -28,6 +37,9 @@ const VerifyReceipt = () => {
 
         if (receiptNumber) {
             fetchReceiptData();
+        } else {
+            setError('No receipt number provided.');
+            setLoading(false);
         }
     }, [receiptNumber]);
 

@@ -87,13 +87,15 @@ const renderTemplate = async (templateName, data) => {
         const settings = await Setting.findOne().lean();
 
         // Render React Component to Static Markup
-        const element = React.createElement(ReceiptTemplate, {
+        try { delete require.cache[require.resolve('../../frontend/src/components/ReceiptTemplate')]; } catch (e) {}
+        const DynamicReceiptTemplate = require('../../frontend/src/components/ReceiptTemplate').default;
+        const element = React.createElement(DynamicReceiptTemplate, {
             transaction: primaryTx,
             transactions: transactionsList,
             relatedTransactions: transactionsList,
             student: studentInfo,
             totalDue: 0,
-            settings: settings
+            settings: { ...(settings || {}), publicOrigin: data.publicOrigin || '' }
         });
 
         renderedMarkup = ReactDOMServer.renderToStaticMarkup(element);

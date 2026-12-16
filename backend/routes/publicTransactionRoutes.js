@@ -12,10 +12,15 @@ router.route('/next-receipt')
   .post(getNextReceiptNumber);
 
 // @desc    Get Receipt Details by Receipt Number (Public verification endpoint)
+// @route   GET /api/public/transactions/receipt?receiptNumber=...
 // @route   GET /api/public/transactions/receipt/:receiptNumber
-router.get('/receipt/:receiptNumber', async (req, res) => {
+const verifyReceiptHandler = async (req, res) => {
   try {
-    const { receiptNumber } = req.params;
+    const rawReceipt = req.query.receiptNumber || req.params.receiptNumber || '';
+    const receiptNumber = decodeURIComponent(String(rawReceipt)).trim();
+    if (!receiptNumber) {
+      return res.status(400).json({ message: 'Receipt number is required' });
+    }
 
     // Find all active transactions sharing this receipt number (excluding transferred out items)
     let transactions = await Transaction.find({ receiptNumber, status: { $ne: 'transferred' } })
@@ -59,6 +64,9 @@ router.get('/receipt/:receiptNumber', async (req, res) => {
     console.error('Error verifying receipt:', error);
     res.status(500).json({ message: 'Server Error', error: error.message });
   }
-});
+};
+
+router.get('/receipt', verifyReceiptHandler);
+router.get('/receipt/:receiptNumber(*)', verifyReceiptHandler);
 
 module.exports = router;

@@ -540,8 +540,12 @@ const previewSequence = async (req, res) => {
       db.query(
         `SELECT s.college, s.course, cl.code AS collegeCode, c.code AS courseCode
          FROM students s
-         LEFT JOIN colleges cl ON cl.name = s.college
-         LEFT JOIN courses c ON c.name = s.course AND (c.college_id = cl.id OR cl.id IS NULL)
+         LEFT JOIN colleges cl ON (s.college_id IS NOT NULL AND cl.id = s.college_id)
+            OR (s.college_id IS NULL AND cl.name COLLATE utf8mb4_unicode_ci = s.college COLLATE utf8mb4_unicode_ci)
+         LEFT JOIN courses c ON (
+            (s.course_id IS NOT NULL AND c.id = s.course_id)
+            OR (s.course_id IS NULL AND c.name COLLATE utf8mb4_unicode_ci = s.course COLLATE utf8mb4_unicode_ci)
+         ) AND (c.college_id = cl.id OR cl.id IS NULL)
          WHERE s.admission_number = ?
          LIMIT 1`,
         [studentId]

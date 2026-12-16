@@ -144,6 +144,7 @@ function App() {
           <Route path="/docs" element={<Navigate to="/about" replace />} />
           <Route path="/login" element={<Login />} />
           <Route path="/demo-credentials" element={<DemoCredentials />} />
+          <Route path="/public/verify-receipt" element={<VerifyReceipt />} />
           <Route path="/public/verify-receipt/:receiptNumber" element={<VerifyReceipt />} />
 
           {/* Protected Routes */}

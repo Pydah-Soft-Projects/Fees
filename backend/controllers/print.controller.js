@@ -41,7 +41,13 @@ const handlePrintRequest = async (req, res) => {
         }
 
         // 3. Render Template
-        const html = await renderTemplate(template, data);
+        let requestOrigin = '';
+        try {
+            requestOrigin = req.headers.origin
+                || (req.headers.referer ? new URL(req.headers.referer).origin : '')
+                || `${req.protocol}://${req.get('host')}`;
+        } catch (e) {}
+        const html = await renderTemplate(template, { ...data, publicOrigin: data.publicOrigin || requestOrigin });
 
         // 4. Log Success
         logPrintRequest(printApp.appName, template, recordId, loggedInUser, 'SUCCESS');
