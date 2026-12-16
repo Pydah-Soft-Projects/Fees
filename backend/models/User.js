@@ -43,6 +43,10 @@ const userSchema = mongoose.Schema({
     type: [String],
     default: []
   },
+  batches: {
+    type: [String],
+    default: []
+  },
   permissions: {
     type: [String], // Array of allowed paths (e.g., ['/dashboard', '/students'])
     default: [],

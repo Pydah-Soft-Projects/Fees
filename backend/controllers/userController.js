@@ -79,6 +79,8 @@ const getMe = async (req, res) => {
     const roleDoc = await Role.findOne({ name: user.role });
     const rolePerms = roleDoc ? roleDoc.permissions : [];
     user.permissions = [...new Set([...rolePerms, ...(user.permissions || [])])];
+    user.bulkLoadBatchRestricted = Boolean(roleDoc?.bulkLoadBatchRestricted);
+    user.batches = user.batches || [];
 
     if (user.employeeId) {
       try {
@@ -161,7 +163,7 @@ const updateUserPaymentAccess = async (req, res) => {
 const createUser = async (req, res) => {
   // console.log('\n[USER CREATION DEBUG] -----------------------------------------');
   // console.log('[USER CREATION DEBUG] Received Payload:', req.body);
-  const { name, username, password, role, college, colleges, campuses, courses, employeeId, permissions, email, mobile, isActive, division, department } = req.body;
+  const { name, username, password, role, college, colleges, campuses, courses, batches, employeeId, permissions, email, mobile, isActive, division, department } = req.body;
 
   // Only superadmins can create a superadmin
   if (role === 'superadmin' && req.user.role !== 'superadmin') {
@@ -223,6 +225,7 @@ const createUser = async (req, res) => {
       colleges: normalizedColleges,
       campuses: resolvedCampuses,
       courses: courses || [],
+      batches: Array.isArray(batches) ? batches : [],
       employeeId, // Link to external employee
       permissions: permissions || [], // Save permissions if provided
       email: email || undefined,
@@ -244,6 +247,7 @@ const createUser = async (req, res) => {
         colleges: user.colleges,
         campuses: user.campuses,
         courses: user.courses,
+        batches: user.batches,
         employeeId: user.employeeId,
         permissions: user.permissions,
         email: user.email,
@@ -319,7 +323,7 @@ const updateUserPermissions = async (req, res) => {
 };
 
 const updateUser = async (req, res) => {
-  const { name, username, password, role, college, colleges, campuses, courses, permissions, email, mobile, isActive, division, department } = req.body;
+  const { name, username, password, role, college, colleges, campuses, courses, batches, permissions, email, mobile, isActive, division, department } = req.body;
 
   try {
     const user = await User.findById(req.params.id);
@@ -370,6 +374,10 @@ const updateUser = async (req, res) => {
 
     if (courses) {
       user.courses = courses;
+    }
+
+    if (batches !== undefined) {
+      user.batches = Array.isArray(batches) ? batches : [];
     }
 
     // Update permissions if provided
@@ -426,6 +434,7 @@ const updateUser = async (req, res) => {
       colleges: updatedUser.colleges,
       campuses: updatedUser.campuses,
       courses: updatedUser.courses,
+      batches: updatedUser.batches,
       permissions: updatedUser.permissions,
       email: updatedUser.email,
       mobile: updatedUser.mobile,

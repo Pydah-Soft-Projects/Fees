@@ -23,11 +23,27 @@ const concessionEntryKey = (entry) => {
     return `${fhId}_${year}_${sem}`;
 };
 
+const extractPendingAdmissions = (list = []) => {
+    const set = new Set();
+    (list || []).forEach(r => {
+        if (r?.requestType === 'BULK' && Array.isArray(r.students)) {
+            r.students.forEach(s => {
+                if (s?.admissionNumber) set.add(s.admissionNumber);
+            });
+        } else if (r?.admissionNumber) {
+            set.add(r.admissionNumber);
+        }
+    });
+    return set;
+};
+
 /** One row per student: latest request metadata, latest value wins for the same fee head/year. */
 const mergeRequestsByStudent = (list) => {
     const groups = new Map();
     (list || []).forEach((req) => {
-        const key = String(req.admissionNumber || '').trim().toLowerCase() || `__id_${req._id}`;
+        const key = req?.requestType === 'BULK'
+            ? `__bulk_${req._id}`
+            : (String(req.admissionNumber || '').trim().toLowerCase() || `__id_${req._id}`);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(req);
     });
@@ -134,7 +150,10 @@ const OverallConcession = () => {
     const user        = JSON.parse(localStorage.getItem('user')) || {};
     const permissions = user.permissions || [];
     const role        = user.role;
+    const isSuperAdmin = String(role || '').trim().toLowerCase() === 'superadmin';
     const isAdminRole = role === 'superadmin' || role === 'admin';
+    const isBulkBatchRestricted = !isSuperAdmin && Boolean(user.bulkLoadBatchRestricted);
+    const userAllowedBatches = Array.isArray(user.batches) ? user.batches : [];
     // Page path alone must NOT unlock all tabs. Only grant full legacy access when
     // the role has `/overall-concessions` and no tab-level sub-permissions yet.
     const OVERALL_CONC_SUBS = [
@@ -490,6 +509,18 @@ const OverallConcession = () => {
         const q = reqSearchTerm.trim().toLowerCase();
         const clean = q.replace(/[^a-z0-9]/g, '');
         const searched = !q ? requests : requests.filter(r => {
+            if (r.requestType === 'BULK' && Array.isArray(r.students)) {
+                const labelMatch = String(r.studentName || '').toLowerCase().includes(q);
+                const studentMatch = r.students.some(s => {
+                    const sName = String(s.studentName || '').toLowerCase();
+                    const sAdm = String(s.admissionNumber || '').toLowerCase();
+                    const sPin = String(s.pinNo || '').toLowerCase();
+                    return sName.includes(q) || sAdm.includes(q) || sPin.includes(q)
+                        || (clean && sAdm.replace(/[^a-z0-9]/g, '').includes(clean))
+                        || (clean && sPin.replace(/[^a-z0-9]/g, '').includes(clean));
+                });
+                return labelMatch || studentMatch;
+            }
             const name = String(r.studentName || '').toLowerCase();
             const adm = String(r.admissionNumber || '').toLowerCase();
             const pin = String(r.pinNo || '').toLowerCase();
@@ -1624,7 +1655,11 @@ const OverallConcession = () => {
         setRefSearchResults([]);
         setRefDropdownOpen(false);
         setIsEditingReference(false);
-        fetchModalFeeStructures(req);
+        if (req?.requestType !== 'BULK') {
+            fetchModalFeeStructures(req);
+        } else {
+            setModalStructures([]);
+        }
     };
 
     const startEditingReference = () => {
@@ -1795,7 +1830,7 @@ const OverallConcession = () => {
     useEffect(() => {
         if (!canRequests) return;
         api.get('/overall-concessions/requests', { params: { status: 'PENDING' } })
-            .then(res => setPendingAdmSet(new Set(res.data.map(r => r.admissionNumber))))
+            .then(res => setPendingAdmSet(extractPendingAdmissions(res.data)))
             .catch(() => {});
     }, [canRequests]);
 
@@ -2006,7 +2041,18 @@ const OverallConcession = () => {
 
             const res = await api.post('/overall-concessions/bulk-multi', { students: studentsPayload });
             const d = res.data;
-            setBulkSuccess(`Saved ${d.saved} of ${d.total} students successfully.${d.errors?.length ? ` ${d.errors.length} errors.` : ''}`);
+            if (d.isRequest) {
+                setBulkSuccess(d.message || `Bulk concession request submitted for approval (${d.saved} of ${d.total} students).${d.errors?.length ? ` ${d.errors.length} errors.` : ''}`);
+                setPendingAdmSet(prev => {
+                    const next = new Set(prev);
+                    studentsPayload.forEach(s => {
+                        if (s.admissionNumber) next.add(s.admissionNumber);
+                    });
+                    return next;
+                });
+            } else {
+                setBulkSuccess(`Saved ${d.saved} of ${d.total} students successfully.${d.errors?.length ? ` ${d.errors.length} errors.` : ''}`);
+            }
             if (d.errors?.length) setBulkError(d.errors.map(e => `${e.admissionNumber}: ${e.message}`).join('; '));
         } catch (err) {
             setBulkError(err.response?.data?.message || 'Failed to save.');
@@ -2143,21 +2189,39 @@ const OverallConcession = () => {
         setApproveBusy(true);
         try {
             const snapshot = selectedRequest
-                ? {
-                    studentName: selectedRequest.studentName,
-                    admissionNumber: selectedRequest.admissionNumber,
-                    pinNo: selectedRequest.pinNo,
-                    college: selectedRequest.college,
-                    course: selectedRequest.course,
-                    branch: selectedRequest.branch,
-                    batch: selectedRequest.batch,
-                    entryCount: Array.isArray(selectedRequest.concessions) ? selectedRequest.concessions.length : 0
-                }
+                ? (selectedRequest.requestType === 'BULK'
+                    ? {
+                        studentName: `Bulk Request (${selectedRequest.students?.length || 0} Students)`,
+                        admissionNumber: '',
+                        pinNo: '',
+                        college: selectedRequest.college,
+                        course: selectedRequest.course,
+                        branch: selectedRequest.branch,
+                        batch: selectedRequest.batch,
+                        entryCount: selectedRequest.totalEntries || (selectedRequest.students || []).reduce((acc, s) => acc + (s.concessions?.length || 0), 0),
+                        bulkAdms: (selectedRequest.students || []).map(s => s.admissionNumber).filter(Boolean)
+                    }
+                    : {
+                        studentName: selectedRequest.studentName,
+                        admissionNumber: selectedRequest.admissionNumber,
+                        pinNo: selectedRequest.pinNo,
+                        college: selectedRequest.college,
+                        course: selectedRequest.course,
+                        branch: selectedRequest.branch,
+                        batch: selectedRequest.batch,
+                        entryCount: Array.isArray(selectedRequest.concessions) ? selectedRequest.concessions.length : 0
+                    })
                 : null;
             await api.put(`/overall-concessions/requests/${requestId}/approve`, {});
             closeRequestModal();
             setRequests(prev => prev.map(r => r._id === requestId ? { ...r, status: 'APPROVED' } : r));
-            if (snapshot?.admissionNumber) {
+            if (snapshot?.bulkAdms?.length) {
+                setPendingAdmSet(prev => {
+                    const next = new Set(prev);
+                    snapshot.bulkAdms.forEach(a => next.delete(a));
+                    return next;
+                });
+            } else if (snapshot?.admissionNumber) {
                 setPendingAdmSet(prev => { const next = new Set(prev); next.delete(snapshot.admissionNumber); return next; });
             }
             setApproveSuccess(snapshot || { studentName: 'Student', admissionNumber: '', entryCount: 0 });
@@ -2181,7 +2245,7 @@ const OverallConcession = () => {
             closeRequestModal();
             await fetchRequests();
             api.get('/overall-concessions/requests', { params: { status: 'PENDING' } })
-                .then(res => setPendingAdmSet(new Set(res.data.map(r => r.admissionNumber))))
+                .then(res => setPendingAdmSet(extractPendingAdmissions(res.data)))
                 .catch(() => {});
             setSuccessMessage('Request rejected.');
             setTimeout(() => setSuccessMessage(''), 4000);
@@ -2267,7 +2331,7 @@ const OverallConcession = () => {
                                         <select className="bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
                                             value={filters.batch} onChange={e => setFilters({ ...filters, batch: e.target.value })}>
                                             <option value="">Select Batch</option>
-                                            {batches.map(b => <option key={b} value={b}>{b}</option>)}
+                                            {(isBulkBatchRestricted ? batches.filter(b => userAllowedBatches.includes(b)) : batches).map(b => <option key={b} value={b}>{b}</option>)}
                                         </select>
                                     </div>
                                 <div className="min-w-[120px] flex-1">
@@ -3337,15 +3401,29 @@ const OverallConcession = () => {
                                                             <div className="text-[10px] text-slate-500">{req.course} — {req.branch}</div>
                                                         </td>
                                                         <td className="px-4 py-3">
-                                                            <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                                                                <span>{req.studentName}</span>
-                                                                {req.studentStatus && /cancel/i.test(req.studentStatus) && (
-                                                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200">
-                                                                        Cancelled
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div className="text-[10px] text-slate-500">Adm: {req.admissionNumber}{req.pinNo ? ` · Pin: ${req.pinNo}` : ''}</div>
+                                                            {req.requestType === 'BULK' ? (
+                                                                <>
+                                                                    <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase">
+                                                                            Bulk
+                                                                        </span>
+                                                                        <span>{req.students?.length || 0} Students</span>
+                                                                    </div>
+                                                                    <div className="text-[10px] text-slate-500">Multi-student bulk request</div>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                                                        <span>{req.studentName}</span>
+                                                                        {req.studentStatus && /cancel/i.test(req.studentStatus) && (
+                                                                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200">
+                                                                                Cancelled
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="text-[10px] text-slate-500">Adm: {req.admissionNumber}{req.pinNo ? ` · Pin: ${req.pinNo}` : ''}</div>
+                                                                </>
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3 font-semibold text-slate-800">{req.batch}</td>
                                                         <td className="px-4 py-3">
@@ -3381,7 +3459,9 @@ const OverallConcession = () => {
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3 text-center font-bold text-slate-800">
-                                                            {req.concessions?.length || 0}
+                                                            {req.requestType === 'BULK'
+                                                                ? (req.totalEntries ?? (req.students || []).reduce((acc, s) => acc + (s.concessions?.length || 0), 0))
+                                                                : (req.concessions?.length || 0)}
                                                             {req.mergedRequestCount > 1 && (
                                                                 <div className="text-[10px] font-medium text-slate-400">{req.mergedRequestCount} requests</div>
                                                             )}
@@ -3468,7 +3548,147 @@ const OverallConcession = () => {
                             )}
 
                             {/* Request detail modal */}
-                            {selectedRequest && (() => {
+                            {selectedRequest && selectedRequest.requestType === 'BULK' && (() => {
+                                const req = selectedRequest;
+                                const bulkStudentsList = req.students || [];
+                                return (
+                                    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+                                        <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+                                            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-slate-50/70">
+                                                <div>
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Bulk Request</span>
+                                                        <h3 className="text-base font-black text-slate-900">
+                                                            {bulkStudentsList.length} Students
+                                                        </h3>
+                                                        <StatusBadge status={req.status} />
+                                                    </div>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {req.college} · {req.course}{req.branch ? ` (${req.branch})` : ''} · Batch {req.batch}
+                                                    </p>
+                                                    <p className="text-[11px] text-slate-500 mt-0.5">
+                                                        Requested by <span className="font-semibold text-slate-700">{req.requestedByName || req.requestedBy}</span> on{' '}
+                                                        {new Date(req.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
+                                                    </p>
+                                                </div>
+                                                <button onClick={closeRequestModal} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition">
+                                                    <X size={18} />
+                                                </button>
+                                            </div>
+
+                                            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                                                {req.remarks && (
+                                                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
+                                                        <span className="font-bold text-slate-800">Remarks:</span> {req.remarks}
+                                                    </div>
+                                                )}
+                                                {req.status === 'REJECTED' && req.rejectionReason && (
+                                                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">
+                                                        <span className="font-bold">Rejection Reason:</span> {req.rejectionReason}
+                                                    </div>
+                                                )}
+
+                                                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                                                    <div className="overflow-x-auto">
+                                                        <table className="w-full text-xs">
+                                                            <thead>
+                                                                <tr className="bg-slate-50 text-slate-500 text-[10px] uppercase border-b border-slate-200">
+                                                                    <th className="px-3 py-2.5 text-left">#</th>
+                                                                    <th className="px-3 py-2.5 text-left">Student</th>
+                                                                    <th className="px-3 py-2.5 text-left">Quota</th>
+                                                                    <th className="px-3 py-2.5 text-left">Fee Head</th>
+                                                                    <th className="px-3 py-2.5 text-center">Year</th>
+                                                                    <th className="px-3 py-2.5 text-center">Type</th>
+                                                                    <th className="px-3 py-2.5 text-right">Amount</th>
+                                                                    <th className="px-3 py-2.5 text-left">Remarks</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody className="divide-y divide-slate-100">
+                                                                {bulkStudentsList.map((st, sIdx) => (
+                                                                    (st.concessions || []).map((c, cIdx) => (
+                                                                        <tr key={`${st.admissionNumber}_${sIdx}_${cIdx}`} className="hover:bg-slate-50/70">
+                                                                            {cIdx === 0 && (
+                                                                                <>
+                                                                                    <td rowSpan={st.concessions.length} className="px-3 py-2 text-slate-400 font-semibold align-top">{sIdx + 1}</td>
+                                                                                    <td rowSpan={st.concessions.length} className="px-3 py-2 align-top">
+                                                                                        <div className="font-bold text-slate-900">{st.studentName}</div>
+                                                                                        <div className="text-[10px] text-slate-500">Adm: {st.admissionNumber}{st.pinNo ? ` · Pin: ${st.pinNo}` : ''}</div>
+                                                                                    </td>
+                                                                                    <td rowSpan={st.concessions.length} className="px-3 py-2 align-top">
+                                                                                        <span className="bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-bold uppercase text-[10px]">
+                                                                                            {st.studentQuota || st.category || '—'}
+                                                                                        </span>
+                                                                                    </td>
+                                                                                </>
+                                                                            )}
+                                                                            <td className="px-3 py-2 font-medium text-slate-800">{c.feeHeadName || c.feeHeadCode || c.feeHeadId}</td>
+                                                                            <td className="px-3 py-2 text-center font-semibold text-slate-700">Yr {c.studentYear}</td>
+                                                                            <td className="px-3 py-2 text-center">
+                                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${c.concessionType === 'CONCESSION' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
+                                                                                    {c.concessionType || 'REVISED'}
+                                                                                </span>
+                                                                            </td>
+                                                                            <td className="px-3 py-2 text-right font-bold text-slate-900">₹{Number(c.amount || 0).toLocaleString('en-IN')}</td>
+                                                                            <td className="px-3 py-2 text-slate-500">{c.remarks || '—'}</td>
+                                                                        </tr>
+                                                                    ))
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+
+                                                {modalMode === 'reject' && (
+                                                    <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-xl space-y-2">
+                                                        <label className="block text-xs font-bold text-rose-800">Rejection Reason</label>
+                                                        <textarea
+                                                            rows={2}
+                                                            value={rejectReason}
+                                                            onChange={e => setRejectReason(e.target.value)}
+                                                            placeholder="Enter reason for rejecting this bulk request..."
+                                                            className="w-full p-2.5 text-xs bg-white border border-rose-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-rose-500"
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2">
+                                                <button onClick={closeRequestModal}
+                                                    className="px-3 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                                                    Close
+                                                </button>
+                                                {req.status === 'PENDING' && modalMode === 'view' && canRequestsWrite && (
+                                                    <>
+                                                        <button onClick={() => setModalMode('reject')}
+                                                            className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition flex items-center gap-1 shadow-sm">
+                                                            <XCircle size={13} /> Reject
+                                                        </button>
+                                                        <button onClick={() => handleApprove(req._id)} disabled={approveBusy}
+                                                            className="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition disabled:opacity-50 flex items-center gap-1 shadow-sm">
+                                                            <CheckCircle size={13} /> {approveBusy ? 'Approving...' : `Approve All (${bulkStudentsList.length})`}
+                                                        </button>
+                                                    </>
+                                                )}
+                                                {req.status === 'PENDING' && modalMode === 'reject' && canRequestsWrite && (
+                                                    <>
+                                                        <button onClick={() => { setModalMode('view'); setRejectReason(''); }}
+                                                            className="px-3 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                                                            Back
+                                                        </button>
+                                                        <button onClick={() => handleReject(req._id)} disabled={rejectBusy || !rejectReason.trim()}
+                                                            className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition disabled:opacity-50 flex items-center gap-1 shadow-sm">
+                                                            <XCircle size={13} /> {rejectBusy ? 'Rejecting...' : 'Confirm Reject'}
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Request detail modal */}
+                            {selectedRequest && selectedRequest.requestType !== 'BULK' && (() => {
                                 const req = selectedRequest;
                                 const reqYears = [...new Set(req.concessions.map(c => c.studentYear))].sort((a, b) => a - b);
                                 const byHead = {};
@@ -4490,7 +4710,7 @@ const OverallConcession = () => {
                                         <select className="bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
                                             value={filters.batch} onChange={e => setFilters(f => ({ ...f, batch: e.target.value }))}>
                                             <option value="">Select Batch</option>
-                                            {batches.map(b => <option key={b} value={b}>{b}</option>)}
+                                            {(isBulkBatchRestricted ? batches.filter(b => userAllowedBatches.includes(b)) : batches).map(b => <option key={b} value={b}>{b}</option>)}
                                         </select>
                                     </div>
                                     <div>
@@ -4771,7 +4991,13 @@ const OverallConcession = () => {
                                             <span className="text-xs text-slate-500">{sortedBulkStudents.length} students{bulkQuotaFilter ? ` (${bulkQuotaFilter} quota)` : ''}</span>
                                             <button onClick={handleBulkSaveAll} disabled={bulkSaving}
                                                 className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2">
-                                                {bulkSaving ? <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> Saving...</> : <><Save size={14} /> Save All ({sortedBulkStudents.length} students)</>}
+                                                {bulkSaving ? (
+                                                    <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> {isSuperAdmin ? 'Saving...' : 'Submitting...'}</>
+                                                ) : isSuperAdmin ? (
+                                                    <><Save size={14} /> Save All ({sortedBulkStudents.length} students)</>
+                                                ) : (
+                                                    <><Send size={14} /> Submit Request ({sortedBulkStudents.length} students)</>
+                                                )}
                                             </button>
                                         </div>
                                     </div>

@@ -14,6 +14,10 @@ const roleSchema = mongoose.Schema({
   permissions: {
     type: [String],
     default: [],
+  },
+  bulkLoadBatchRestricted: {
+    type: Boolean,
+    default: false,
   }
 }, {
   timestamps: true,

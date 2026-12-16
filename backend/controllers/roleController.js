@@ -97,7 +97,7 @@ const getRoles = async (req, res) => {
 // @route   POST /api/roles
 // @access  Super Admin
 const createRole = async (req, res) => {
-  const { name, description, permissions } = req.body;
+  const { name, description, permissions, bulkLoadBatchRestricted } = req.body;
 
   if (!name) {
     return res.status(400).json({ message: 'Role name is required' });
@@ -112,7 +112,8 @@ const createRole = async (req, res) => {
     const role = await Role.create({
       name: name.toLowerCase().trim(),
       description: description || '',
-      permissions: permissions || []
+      permissions: permissions || [],
+      bulkLoadBatchRestricted: Boolean(bulkLoadBatchRestricted)
     });
 
     res.status(201).json(role);
@@ -126,7 +127,7 @@ const createRole = async (req, res) => {
 // @route   PUT /api/roles/:id
 // @access  Super Admin
 const updateRole = async (req, res) => {
-  const { name, description, permissions } = req.body;
+  const { name, description, permissions, bulkLoadBatchRestricted } = req.body;
 
   try {
     const role = await Role.findById(req.params.id);
@@ -142,6 +143,9 @@ const updateRole = async (req, res) => {
     role.name = name ? name.toLowerCase().trim() : role.name;
     role.description = description !== undefined ? description : role.description;
     role.permissions = permissions !== undefined ? permissions : role.permissions;
+    if (bulkLoadBatchRestricted !== undefined) {
+      role.bulkLoadBatchRestricted = Boolean(bulkLoadBatchRestricted);
+    }
 
     const updatedRole = await role.save();
     res.json(updatedRole);

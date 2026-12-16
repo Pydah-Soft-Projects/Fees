@@ -11,10 +11,12 @@ const UserManagement = () => {
     const [activeTab, setActiveTab] = useState('users'); // 'users' or 'roles'
     const [showRoleModal, setShowRoleModal] = useState(false);
     const [editingRoleId, setEditingRoleId] = useState(null);
-    const [roleFormData, setRoleFormData] = useState({ name: '', description: '', permissions: [] });
+    const [roleFormData, setRoleFormData] = useState({ name: '', description: '', permissions: [], bulkLoadBatchRestricted: false });
     const [loading, setLoading] = useState(true);
     const [message, setMessage] = useState('');
     const [colleges, setColleges] = useState([]);
+    const [availableBatches, setAvailableBatches] = useState([]);
+    const [batchDropdownOpen, setBatchDropdownOpen] = useState(false);
     const [hierarchy, setHierarchy] = useState({});
     const [collegeIds, setCollegeIds] = useState({});
     const [collegeCodes, setCollegeCodes] = useState({});
@@ -40,6 +42,7 @@ const UserManagement = () => {
         campuses: [],
         colleges: [],
         courses: [],
+        batches: [],
         permissions: [],
         employeeId: null,
         division: '',
@@ -201,6 +204,7 @@ const UserManagement = () => {
                 setHierarchy(response.data.hierarchy);
                 setCollegeIds(response.data.collegeIds || {});
                 setCollegeCodes(response.data.collegeCodes || {});
+                setAvailableBatches(response.data.batches || []);
             }
         } catch (error) { console.error('Error fetching metadata', error); }
     };
@@ -223,7 +227,8 @@ const UserManagement = () => {
             setFormData(prev => ({
                 ...prev,
                 role: value,
-                permissions: matchedRole ? matchedRole.permissions : prev.permissions
+                permissions: matchedRole ? matchedRole.permissions : prev.permissions,
+                batches: matchedRole?.bulkLoadBatchRestricted ? (prev.batches || []) : []
             }));
         } else {
             setFormData({ ...formData, [name]: value });
@@ -423,7 +428,7 @@ const UserManagement = () => {
                 setUsers([res.data, ...users]);
                 setMessage('User created successfully!');
             }
-            setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], permissions: [], employeeId: null, email: '', mobile: '', isActive: true });
+            setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], batches: [], permissions: [], employeeId: null, email: '', mobile: '', isActive: true });
             setShowCreateEditModal(false);
             setTimeout(() => setMessage(''), 3000);
         } catch (error) {
@@ -445,6 +450,7 @@ const UserManagement = () => {
             campuses: user.campuses || [],
             colleges: user.colleges || [],
             courses: user.courses || [],
+            batches: user.batches || [],
             employeeId: user.employeeId || null,
             permissions: user.permissions || [],
             email: user.email || '',
@@ -452,18 +458,21 @@ const UserManagement = () => {
             isActive: user.isActive !== undefined ? user.isActive : true
         });
         setEditingUserId(user._id);
+        setBatchDropdownOpen(false);
         setShowCreateEditModal(true);
     };
 
     const handleCancelEdit = () => {
-        setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], employeeId: null, permissions: [], email: '', mobile: '', isActive: true });
+        setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], batches: [], employeeId: null, permissions: [], email: '', mobile: '', isActive: true });
         setEditingUserId(null);
+        setBatchDropdownOpen(false);
         setShowCreateEditModal(false);
     };
 
     const openCreateModal = () => {
-        setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], permissions: [], employeeId: null, email: '', mobile: '', isActive: true });
+        setFormData({ name: '', username: '', password: '', role: '', division: '', department: '', campuses: [], colleges: [], courses: [], batches: [], employeeId: null, permissions: [], email: '', mobile: '', isActive: true });
         setEditingUserId(null);
+        setBatchDropdownOpen(false);
         setShowCreateEditModal(true);
     };
 
@@ -517,7 +526,11 @@ const UserManagement = () => {
                 if (!currentPermissions.includes('overall_concession_view')) currentPermissions.push('overall_concession_view');
             }
         }
-        setRoleFormData(prev => ({ ...prev, permissions: currentPermissions }));
+        setRoleFormData(prev => ({
+            ...prev,
+            permissions: currentPermissions,
+            bulkLoadBatchRestricted: currentPermissions.includes('overall_concession_bulk') ? prev.bulkLoadBatchRestricted : false
+        }));
     };
 
     const handleRoleSubPermissionToggle = (permission) => {
@@ -544,7 +557,11 @@ const UserManagement = () => {
             }
             currentPermissions = currentPermissions.filter(p => p !== 'overall_concession_requests');
         }
-        setRoleFormData(prev => ({ ...prev, permissions: currentPermissions }));
+        setRoleFormData(prev => ({
+            ...prev,
+            permissions: currentPermissions,
+            bulkLoadBatchRestricted: currentPermissions.includes('overall_concession_bulk') ? prev.bulkLoadBatchRestricted : false
+        }));
     };
 
     const handleSaveRole = async (e) => {
@@ -562,7 +579,7 @@ const UserManagement = () => {
                 setRoles([...roles, res.data]);
                 setMessage('Role created successfully!');
             }
-            setRoleFormData({ name: '', description: '', permissions: [] });
+            setRoleFormData({ name: '', description: '', permissions: [], bulkLoadBatchRestricted: false });
             setShowRoleModal(false);
             setTimeout(() => setMessage(''), 3000);
         } catch (error) {
@@ -576,7 +593,8 @@ const UserManagement = () => {
         setRoleFormData({
             name: role.name,
             description: role.description || '',
-            permissions: role.permissions || []
+            permissions: role.permissions || [],
+            bulkLoadBatchRestricted: Boolean(role.bulkLoadBatchRestricted)
         });
         setEditingRoleId(role._id);
         setShowRoleModal(true);
@@ -601,7 +619,7 @@ const UserManagement = () => {
     };
 
     const openRoleCreateModal = () => {
-        setRoleFormData({ name: '', description: '', permissions: [] });
+        setRoleFormData({ name: '', description: '', permissions: [], bulkLoadBatchRestricted: false });
         setEditingRoleId(null);
         setShowRoleModal(true);
     };
@@ -1585,45 +1603,109 @@ const UserManagement = () => {
                                                     {page.path === '/overall-concessions' && (formData.permissions || []).includes('/overall-concessions') && (
                                                         <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
                                                             {OVERALL_CONCESSION_SUBS.map(sub => (
-                                                                <label key={sub} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={
-                                                                            (formData.permissions || []).includes(sub)
-                                                                            || (sub === 'overall_concession_requests_write' && (formData.permissions || []).includes('overall_concession_requests'))
-                                                                            || (sub === 'overall_concession_requests_read' && (
-                                                                                (formData.permissions || []).includes('overall_concession_requests_write')
-                                                                                || (formData.permissions || []).includes('overall_concession_requests')
-                                                                            ))
-                                                                        }
-                                                                        onChange={(() => {
-                                                                            const toggle = () => {
-                                                                                let p = formData.permissions || [];
-                                                                                const has = p.includes(sub)
-                                                                                    || (sub === 'overall_concession_requests_write' && p.includes('overall_concession_requests'));
-                                                                                if (has) {
-                                                                                    p = p.filter(x => x !== sub);
-                                                                                    if (sub === 'overall_concession_requests_write') {
+                                                                <div key={sub}>
+                                                                    <label className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={
+                                                                                (formData.permissions || []).includes(sub)
+                                                                                || (sub === 'overall_concession_requests_write' && (formData.permissions || []).includes('overall_concession_requests'))
+                                                                                || (sub === 'overall_concession_requests_read' && (
+                                                                                    (formData.permissions || []).includes('overall_concession_requests_write')
+                                                                                    || (formData.permissions || []).includes('overall_concession_requests')
+                                                                                ))
+                                                                            }
+                                                                            onChange={(() => {
+                                                                                const toggle = () => {
+                                                                                    let p = formData.permissions || [];
+                                                                                    const has = p.includes(sub)
+                                                                                        || (sub === 'overall_concession_requests_write' && p.includes('overall_concession_requests'));
+                                                                                    if (has) {
+                                                                                        p = p.filter(x => x !== sub);
+                                                                                        if (sub === 'overall_concession_requests_write') {
+                                                                                            p = p.filter(x => x !== 'overall_concession_requests');
+                                                                                        }
+                                                                                        if (sub === 'overall_concession_requests_read') {
+                                                                                            p = p.filter(x => x !== 'overall_concession_requests_write' && x !== 'overall_concession_requests');
+                                                                                        }
+                                                                                    } else {
+                                                                                        p = [...p, sub];
+                                                                                        if (sub === 'overall_concession_requests_write' && !p.includes('overall_concession_requests_read')) {
+                                                                                            p.push('overall_concession_requests_read');
+                                                                                        }
                                                                                         p = p.filter(x => x !== 'overall_concession_requests');
                                                                                     }
-                                                                                    if (sub === 'overall_concession_requests_read') {
-                                                                                        p = p.filter(x => x !== 'overall_concession_requests_write' && x !== 'overall_concession_requests');
-                                                                                    }
-                                                                                } else {
-                                                                                    p = [...p, sub];
-                                                                                    if (sub === 'overall_concession_requests_write' && !p.includes('overall_concession_requests_read')) {
-                                                                                        p.push('overall_concession_requests_read');
-                                                                                    }
-                                                                                    p = p.filter(x => x !== 'overall_concession_requests');
-                                                                                }
-                                                                                setFormData({ ...formData, permissions: p });
-                                                                            };
-                                                                            return toggle;
-                                                                        })()}
-                                                                        className="rounded text-blue-600 focus:ring-blue-500"
-                                                                    />
-                                                                    <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
-                                                                </label>
+                                                                                    setFormData({ ...formData, permissions: p });
+                                                                                };
+                                                                                return toggle;
+                                                                            })()}
+                                                                            className="rounded text-blue-600 focus:ring-blue-500"
+                                                                        />
+                                                                        <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
+                                                                    </label>
+                                                                    {sub === 'overall_concession_bulk' && roles.find(r => r.name === formData.role)?.bulkLoadBatchRestricted && (formData.permissions || []).includes('overall_concession_bulk') && (
+                                                                        <div className="ml-6 mt-1 mb-1.5 relative">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setBatchDropdownOpen(prev => !prev)}
+                                                                                className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded text-gray-700 hover:border-gray-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                                                            >
+                                                                                <span className="truncate">
+                                                                                    {(formData.batches || []).length > 0
+                                                                                        ? `Batches (${formData.batches.length}): ${formData.batches.join(', ')}`
+                                                                                        : 'Select Allowed Batches'}
+                                                                                </span>
+                                                                                <span className="ml-2 text-gray-400 text-[10px]">{batchDropdownOpen ? '▲' : '▼'}</span>
+                                                                            </button>
+                                                                            {batchDropdownOpen && (
+                                                                                <div className="mt-1 bg-white border border-gray-300 rounded shadow-sm p-2">
+                                                                                    {availableBatches.length > 0 && (
+                                                                                        <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-gray-100 text-[11px]">
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={() => setFormData(prev => ({ ...prev, batches: [...availableBatches] }))}
+                                                                                                className="text-blue-600 hover:underline font-medium"
+                                                                                            >
+                                                                                                Select All
+                                                                                            </button>
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={() => setFormData(prev => ({ ...prev, batches: [] }))}
+                                                                                                className="text-gray-500 hover:underline font-medium"
+                                                                                            >
+                                                                                                Clear
+                                                                                            </button>
+                                                                                        </div>
+                                                                                    )}
+                                                                                    <div className="max-h-36 overflow-y-auto space-y-0.5">
+                                                                                        {availableBatches.length === 0 ? (
+                                                                                            <p className="text-xs text-gray-500 italic py-1">No batches found.</p>
+                                                                                        ) : (
+                                                                                            availableBatches.map(batch => {
+                                                                                                const isChecked = (formData.batches || []).includes(batch);
+                                                                                                return (
+                                                                                                    <label key={batch} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 px-1.5 py-1 rounded">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={isChecked}
+                                                                            onChange={() => {
+                                                                                const curr = formData.batches || [];
+                                                                                const next = isChecked ? curr.filter(b => b !== batch) : [...curr, batch];
+                                                                                setFormData(prev => ({ ...prev, batches: next }));
+                                                                            }}
+                                                                            className="rounded text-blue-600 focus:ring-blue-500"
+                                                                        />
+                                                                        <span className="text-xs text-gray-700">{batch}</span>
+                                                                    </label>
+                                                                                                );
+                                                                                            })
+                                                                                        )}
+                                                                                    </div>
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
                                                             ))}
                                                         </div>
                                                     )}
@@ -1917,22 +1999,51 @@ const UserManagement = () => {
                                                 {page.path === '/overall-concessions' && (roleFormData.permissions || []).includes('/overall-concessions') && (
                                                     <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
                                                         {OVERALL_CONCESSION_SUBS.map(sub => (
-                                                            <label key={sub} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-200 p-1 rounded">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={
-                                                                        (roleFormData.permissions || []).includes(sub)
-                                                                        || (sub === 'overall_concession_requests_write' && (roleFormData.permissions || []).includes('overall_concession_requests'))
-                                                                        || (sub === 'overall_concession_requests_read' && (
-                                                                            (roleFormData.permissions || []).includes('overall_concession_requests_write')
-                                                                            || (roleFormData.permissions || []).includes('overall_concession_requests')
-                                                                        ))
-                                                                    }
-                                                                    onChange={() => handleRoleSubPermissionToggle(sub)}
-                                                                    className="rounded text-blue-600 focus:ring-blue-500"
-                                                                />
-                                                                <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
-                                                            </label>
+                                                            <div key={sub}>
+                                                                <label className="flex items-center space-x-2 cursor-pointer hover:bg-gray-200 p-1 rounded">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={
+                                                                            (roleFormData.permissions || []).includes(sub)
+                                                                            || (sub === 'overall_concession_requests_write' && (roleFormData.permissions || []).includes('overall_concession_requests'))
+                                                                            || (sub === 'overall_concession_requests_read' && (
+                                                                                (roleFormData.permissions || []).includes('overall_concession_requests_write')
+                                                                                || (roleFormData.permissions || []).includes('overall_concession_requests')
+                                                                            ))
+                                                                        }
+                                                                        onChange={() => handleRoleSubPermissionToggle(sub)}
+                                                                        className="rounded text-blue-600 focus:ring-blue-500"
+                                                                    />
+                                                                    <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
+                                                                </label>
+                                                                {sub === 'overall_concession_bulk' && (roleFormData.permissions || []).includes('overall_concession_bulk') && (
+                                                                    <div className="ml-6 my-1 p-2 rounded bg-gray-100 border border-gray-200">
+                                                                        <p className="text-[11px] font-semibold text-gray-700 mb-1">Batch Restriction for Bulk Load?</p>
+                                                                        <div className="flex items-center gap-4 text-xs">
+                                                                            <label className="flex items-center gap-1.5 cursor-pointer text-gray-700">
+                                                                                <input
+                                                                                    type="radio"
+                                                                                    name="bulkLoadBatchRestricted"
+                                                                                    checked={roleFormData.bulkLoadBatchRestricted === true}
+                                                                                    onChange={() => setRoleFormData(prev => ({ ...prev, bulkLoadBatchRestricted: true }))}
+                                                                                    className="text-blue-600 focus:ring-blue-500"
+                                                                                />
+                                                                                <span>Yes</span>
+                                                                            </label>
+                                                                            <label className="flex items-center gap-1.5 cursor-pointer text-gray-700">
+                                                                                <input
+                                                                                    type="radio"
+                                                                                    name="bulkLoadBatchRestricted"
+                                                                                    checked={!roleFormData.bulkLoadBatchRestricted}
+                                                                                    onChange={() => setRoleFormData(prev => ({ ...prev, bulkLoadBatchRestricted: false }))}
+                                                                                    className="text-blue-600 focus:ring-blue-500"
+                                                                                />
+                                                                                <span>No</span>
+                                                                            </label>
+                                                                        </div>
+                                                                    </div>
+                                                                )}
+                                                            </div>
                                                         ))}
                                                     </div>
                                                 )}

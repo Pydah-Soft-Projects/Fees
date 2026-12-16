@@ -43,6 +43,7 @@ const protect = async (req, res, next) => {
                 const merged = [...new Set([...rolePerms, ...(user.permissions || [])])];
                 user = user.toObject();
                 user.permissions = merged;
+                user.bulkLoadBatchRestricted = Boolean(roleDoc?.bulkLoadBatchRestricted);
                 user.id = user._id.toString();
             }
 

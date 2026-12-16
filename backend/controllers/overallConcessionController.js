@@ -73,6 +73,16 @@ const getOverallConcessions = async (req, res) => {
             sqlQuery += ` AND batch = ?`;
             params.push(batch);
         }
+
+        const isSuperAdminUser = String(req.user?.role || '').trim().toLowerCase() === 'superadmin';
+        if (!isSuperAdminUser && req.user?.bulkLoadBatchRestricted) {
+            const allowedBatches = Array.isArray(req.user.batches) ? req.user.batches.filter(Boolean) : [];
+            if (allowedBatches.length === 0) {
+                return res.json([]);
+            }
+            sqlQuery += ` AND batch IN (${allowedBatches.map(() => '?').join(',')})`;
+            params.push(...allowedBatches);
+        }
         if (search) {
             sqlQuery += ` AND (student_name LIKE ? OR admission_number LIKE ? OR pin_no LIKE ?)`;
             const searchPattern = `%${search}%`;
@@ -854,9 +864,10 @@ const bulkSaveOverallConcessions = async (req, res) => {
 };
 
 // @desc    Bulk save concessions for MULTIPLE students at once
+//          Superadmin saves directly as APPROVED; all other roles store a single BULK PENDING request.
 // @route   POST /api/overall-concessions/bulk-multi
 const bulkSaveMultipleStudents = async (req, res) => {
-    const { students } = req.body;
+    const { students, remarks } = req.body;
     if (!Array.isArray(students) || students.length === 0) {
         return res.status(400).json({ message: 'No students provided' });
     }
@@ -864,53 +875,199 @@ const bulkSaveMultipleStudents = async (req, res) => {
     try {
         const feeHeads = await FeeHead.find({}).lean();
         const { codeMap } = buildFeeHeadMaps(feeHeads);
+        const isSuperAdmin = String(req.user?.role || '').trim().toLowerCase() === 'superadmin';
 
-        const errors = [];
-        let saved = 0;
+        if (isSuperAdmin) {
+            const errors = [];
+            let saved = 0;
 
-        // Process in parallel batches of 5 to avoid overwhelming the DB
-        // while still being much faster than pure serial execution.
-        const CONCURRENCY = 5;
-        for (let i = 0; i < students.length; i += CONCURRENCY) {
-            const batch = students.slice(i, i + CONCURRENCY);
-            const results = await Promise.allSettled(
-                batch.map(async (s) => {
-                    if (!s.admissionNumber || !Array.isArray(s.concessions)) {
-                        return { ok: false, admissionNumber: s.admissionNumber || '?', message: 'Missing required fields' };
-                    }
-                    const result = await _saveStudentConcessions({
-                        admissionNumber: s.admissionNumber,
-                        pinNo: s.pinNo,
-                        studentName: s.studentName,
-                        college: s.college,
-                        course: s.course,
-                        branch: s.branch,
-                        batch: s.batch,
-                        category: s.category,
-                        concessions: s.concessions,
-                        feeHeads, codeMap, user: req.user,
-                        merge: true // Prevent bulk updates from overwriting or cancelling other fee heads
-                    });
-                    return { ...result, admissionNumber: s.admissionNumber };
-                })
-            );
+            // Process in parallel batches of 5 to avoid overwhelming the DB
+            // while still being much faster than pure serial execution.
+            const CONCURRENCY = 5;
+            for (let i = 0; i < students.length; i += CONCURRENCY) {
+                const batch = students.slice(i, i + CONCURRENCY);
+                const results = await Promise.allSettled(
+                    batch.map(async (s) => {
+                        if (!s.admissionNumber || !Array.isArray(s.concessions)) {
+                            return { ok: false, admissionNumber: s.admissionNumber || '?', message: 'Missing required fields' };
+                        }
+                        const result = await _saveStudentConcessions({
+                            admissionNumber: s.admissionNumber,
+                            pinNo: s.pinNo,
+                            studentName: s.studentName,
+                            college: s.college,
+                            course: s.course,
+                            branch: s.branch,
+                            batch: s.batch,
+                            category: s.category,
+                            concessions: s.concessions,
+                            feeHeads, codeMap, user: req.user,
+                            merge: true // Prevent bulk updates from overwriting or cancelling other fee heads
+                        });
+                        return { ...result, admissionNumber: s.admissionNumber };
+                    })
+                );
 
-            for (const outcome of results) {
-                if (outcome.status === 'rejected') {
-                    const err = outcome.reason;
-                    errors.push({ admissionNumber: '?', message: err?.message || String(err) });
-                } else {
-                    const r = outcome.value;
-                    if (!r.ok) {
-                        errors.push({ admissionNumber: r.admissionNumber, message: r.message });
+                for (const outcome of results) {
+                    if (outcome.status === 'rejected') {
+                        const err = outcome.reason;
+                        errors.push({ admissionNumber: '?', message: err?.message || String(err) });
                     } else {
-                        saved++;
+                        const r = outcome.value;
+                        if (!r.ok) {
+                            errors.push({ admissionNumber: r.admissionNumber, message: r.message });
+                        } else {
+                            saved++;
+                        }
                     }
                 }
             }
+
+            return res.json({
+                message: `Saved ${saved} of ${students.length} students`,
+                saved,
+                total: students.length,
+                errors,
+                isRequest: false
+            });
         }
 
-        res.json({ message: `Saved ${saved} of ${students.length} students`, saved, total: students.length, errors });
+        // Non-superadmin: validate all students and store as ONE single BULK PENDING request
+        const isBatchRestricted = Boolean(req.user?.bulkLoadBatchRestricted);
+        const allowedBatchSet = new Set(Array.isArray(req.user?.batches) ? req.user.batches.filter(Boolean) : []);
+        if (isBatchRestricted && allowedBatchSet.size === 0) {
+            return res.status(403).json({ message: 'No batches assigned to your account for Bulk Load.' });
+        }
+
+        const admList = [...new Set(students.map(s => String(s.admissionNumber || '').trim()).filter(Boolean))];
+        const sqlStudentMap = {};
+        if (admList.length > 0) {
+            const [sqlRows] = await db.query(
+                `SELECT admission_number, student_name, pin_no, college, course, branch, batch, stud_type, student_status
+                 FROM students WHERE admission_number IN (?)`,
+                [admList]
+            );
+            sqlRows.forEach(row => {
+                sqlStudentMap[String(row.admission_number).trim()] = row;
+            });
+        }
+
+        const errors = [];
+        const validStudents = [];
+
+        for (const s of students) {
+            const adm = String(s.admissionNumber || '').trim();
+            if (!adm || !Array.isArray(s.concessions) || s.concessions.length === 0) {
+                errors.push({ admissionNumber: adm || '?', message: 'Missing required fields' });
+                continue;
+            }
+
+            const sqlSt = sqlStudentMap[adm];
+            if (!sqlSt) {
+                errors.push({ admissionNumber: adm, message: 'Student not found' });
+                continue;
+            }
+            if (sqlSt.student_status && /cancel/i.test(sqlSt.student_status)) {
+                errors.push({ admissionNumber: adm, message: 'Student admission is cancelled' });
+                continue;
+            }
+
+            const resolvedCollege = sqlSt.college || s.college || '';
+            const resolvedCourse = sqlSt.course || s.course || '';
+            const resolvedBranch = sqlSt.branch || s.branch || '';
+            const resolvedBatch = sqlSt.batch || s.batch || '';
+
+            if (isBatchRestricted && !allowedBatchSet.has(resolvedBatch)) {
+                errors.push({ admissionNumber: adm, message: `Batch "${resolvedBatch}" is not allowed for your account` });
+                continue;
+            }
+            const resolvedCategory = (sqlSt.stud_type && String(sqlSt.stud_type).trim()) || s.category || 'Regular';
+            const resolvedName = sqlSt.student_name || s.studentName || '';
+            const resolvedPin = sqlSt.pin_no || s.pinNo || '-';
+
+            const normalizedConcessions = s.concessions.map(c => {
+                const sem = normalizeSemester(c.semester);
+                const resolvedId = resolveFeeHeadId(c, codeMap);
+                const resolvedFh = feeHeads.find(fh => fh._id.toString() === resolvedId);
+                return formatConcessionEntry({
+                    feeHeadId: resolvedId,
+                    feeHeadCode: resolvedFh ? resolvedFh.code : (c.feeHeadCode || ''),
+                    studentYear: Number(c.studentYear),
+                    semester: sem,
+                    amount: getConcessionAmount(c),
+                    concessionType: c.concessionType,
+                    remarks: c.remarks
+                });
+            }).filter(e => e.feeHeadId && e.studentYear);
+
+            if (normalizedConcessions.length === 0) {
+                errors.push({ admissionNumber: adm, message: 'No valid concession entries' });
+                continue;
+            }
+
+            const validation = await validateRevisedEntriesAgainstStructures({
+                entries: normalizedConcessions,
+                college: resolvedCollege,
+                course: resolvedCourse,
+                branch: resolvedBranch,
+                batch: resolvedBatch,
+                category: resolvedCategory,
+                admissionNumber: adm,
+                codeMap
+            });
+            if (!validation.ok) {
+                errors.push({ admissionNumber: adm, message: validation.message });
+                continue;
+            }
+
+            validStudents.push({
+                admissionNumber: adm,
+                studentName: resolvedName,
+                pinNo: resolvedPin,
+                college: resolvedCollege,
+                course: resolvedCourse,
+                branch: resolvedBranch,
+                batch: resolvedBatch,
+                category: resolvedCategory,
+                concessions: normalizedConcessions
+            });
+        }
+
+        if (validStudents.length === 0) {
+            return res.status(400).json({
+                message: errors[0]?.message || 'No valid concession entries to submit.',
+                errors
+            });
+        }
+
+        const first = validStudents[0];
+        const uniqueBranches = [...new Set(validStudents.map(v => v.branch).filter(Boolean))];
+        const newRequest = await OverallConcessionRequest.create({
+            requestType: 'BULK',
+            admissionNumber: '',
+            studentName: `Bulk Request (${validStudents.length} Students)`,
+            pinNo: '-',
+            college: first.college,
+            course: first.course,
+            branch: uniqueBranches.length === 1 ? uniqueBranches[0] : (first.branch || 'Multiple'),
+            batch: first.batch,
+            category: 'BULK',
+            concessions: [],
+            students: validStudents,
+            remarks: String(remarks || '').trim(),
+            status: 'PENDING',
+            requestedBy: req.user?.username || 'Unknown',
+            requestedByName: req.user?.name || ''
+        });
+
+        return res.status(201).json({
+            message: `Bulk concession request submitted for approval (${validStudents.length} of ${students.length} students).`,
+            saved: validStudents.length,
+            total: students.length,
+            errors,
+            isRequest: true,
+            request: newRequest
+        });
 
     } catch (error) {
         console.error('Error performing bulk-multi concession update:', error);
@@ -1136,7 +1293,12 @@ const getConcessionRequests = async (req, res) => {
         const { status, college, collegeId, college_id, course, courseId, course_id, branch, batch, admissionNumber, search, category } = req.query;
         const mongoFilter = {};
         if (status) mongoFilter.status = status.toUpperCase();
-        if (admissionNumber) mongoFilter.admissionNumber = admissionNumber;
+        if (admissionNumber) {
+            mongoFilter.$or = [
+                { admissionNumber },
+                { requestType: 'BULK', 'students.admissionNumber': admissionNumber }
+            ];
+        }
 
         const searchTerm = String(search || '').trim();
         const hasExplicitStudentFilters = !!(college || collegeId || college_id || course || courseId || course_id || branch || batch || category || searchTerm);
@@ -1218,7 +1380,10 @@ const getConcessionRequests = async (req, res) => {
                     return res.json([]);
                 }
             } else {
-                mongoFilter.admissionNumber = { $in: scopedAdmissionNumbers };
+                mongoFilter.$or = [
+                    { admissionNumber: { $in: scopedAdmissionNumbers } },
+                    { requestType: 'BULK', 'students.admissionNumber': { $in: scopedAdmissionNumbers } }
+                ];
             }
         }
 
@@ -1237,8 +1402,21 @@ const getConcessionRequests = async (req, res) => {
             if (code) fhByCode[code] = fh;
         });
 
+        const collectRequestAdmissionNos = (reqList) => {
+            const set = new Set();
+            reqList.forEach(r => {
+                if (r.admissionNumber) set.add(r.admissionNumber);
+                if (Array.isArray(r.students)) {
+                    r.students.forEach(s => {
+                        if (s?.admissionNumber) set.add(s.admissionNumber);
+                    });
+                }
+            });
+            return [...set];
+        };
+
         if (Object.keys(studentMap).length === 0) {
-            const admissionNos = [...new Set(requests.map(r => r.admissionNumber).filter(Boolean))];
+            const admissionNos = collectRequestAdmissionNos(requests);
             if (admissionNos.length > 0) {
                 const [studentRows] = await db.query(
                     `SELECT id, admission_number, stud_type, college, course, branch, batch, student_name, pin_no, student_status
@@ -1252,7 +1430,7 @@ const getConcessionRequests = async (req, res) => {
         }
 
         // Fetch merit statuses for these students (keyed by admission_number and student_id)
-        const admissionNosForMerit = [...new Set(requests.map(r => r.admissionNumber).filter(Boolean))];
+        const admissionNosForMerit = collectRequestAdmissionNos(requests);
         const meritMap = {};
         if (admissionNosForMerit.length > 0) {
             const meritQueryIds = [];
@@ -1285,7 +1463,49 @@ const getConcessionRequests = async (req, res) => {
             }
         }
 
+        const enrichConcessionList = (list = []) => list.map(c => {
+            const codeKey = String(c.feeHeadCode || '').trim().toUpperCase();
+            const byCode = codeKey ? fhByCode[codeKey] : null;
+            const byId = fhById[String(c.feeHeadId || '')];
+            const fh = byCode || byId;
+            return {
+                ...c,
+                feeHeadId: fh ? fh._id.toString() : c.feeHeadId,
+                feeHeadName: fh?.name || c.feeHeadCode || 'Unknown',
+                feeHeadCode: fh?.code || c.feeHeadCode || ''
+            };
+        });
+
         const enriched = requests.map(r => {
+            if (r.requestType === 'BULK') {
+                const enrichedStudents = (r.students || []).map(st => {
+                    const sqlSt = studentMap[st.admissionNumber];
+                    const isCancelled = !!(sqlSt?.student_status && /cancel/i.test(sqlSt.student_status));
+                    return {
+                        ...st,
+                        studentStatus: sqlSt?.student_status || '',
+                        isAdmissionCancelled: isCancelled,
+                        college: sqlSt?.college || st.college || r.college,
+                        course: sqlSt?.course || st.course || r.course,
+                        branch: sqlSt?.branch || st.branch || r.branch,
+                        batch: sqlSt?.batch || st.batch || r.batch,
+                        studentName: sqlSt?.student_name || st.studentName,
+                        pinNo: sqlSt?.pin_no || st.pinNo,
+                        studentQuota: sqlSt?.stud_type || st.category || '',
+                        concessions: enrichConcessionList(st.concessions || [])
+                    };
+                });
+                const totalEntries = enrichedStudents.reduce((acc, st) => acc + (st.concessions?.length || 0), 0);
+                return {
+                    ...r,
+                    requestType: 'BULK',
+                    studentName: r.studentName || `Bulk Request (${enrichedStudents.length} Students)`,
+                    students: enrichedStudents,
+                    totalEntries,
+                    concessions: []
+                };
+            }
+
             const student = studentMap[r.admissionNumber];
             const isAdmissionCancelled = !!(student?.student_status && /cancel/i.test(student.student_status));
             const effectiveStatus = isAdmissionCancelled ? 'CANCELLED' : r.status;
@@ -1301,6 +1521,7 @@ const getConcessionRequests = async (req, res) => {
 
             return {
                 ...r,
+                requestType: r.requestType || 'SINGLE',
                 status: effectiveStatus,
                 studentStatus: student?.student_status || '',
                 isAdmissionCancelled,
@@ -1314,18 +1535,7 @@ const getConcessionRequests = async (req, res) => {
                 meritStatus: firstMeritStatus,
                 meritStatusRecords: studentMerits,
                 // Prefer feeHeadCode (business id) over feeHeadId (ObjectId) for display
-                concessions: r.concessions.map(c => {
-                    const codeKey = String(c.feeHeadCode || '').trim().toUpperCase();
-                    const byCode = codeKey ? fhByCode[codeKey] : null;
-                    const byId = fhById[String(c.feeHeadId || '')];
-                    const fh = byCode || byId;
-                    return {
-                        ...c,
-                        feeHeadId: fh ? fh._id.toString() : c.feeHeadId,
-                        feeHeadName: fh?.name || c.feeHeadCode || 'Unknown',
-                        feeHeadCode: fh?.code || c.feeHeadCode || ''
-                    };
-                })
+                concessions: enrichConcessionList(r.concessions || [])
             };
         });
 
@@ -1381,6 +1591,76 @@ const approveConcessionRequest = async (req, res) => {
         const request = await OverallConcessionRequest.findById(req.params.id);
         if (!request) return res.status(404).json({ message: 'Request not found' });
         if (request.status !== 'PENDING') return res.status(400).json({ message: `Request is already ${request.status}` });
+
+        // Handle BULK multi-student request approval
+        if (request.requestType === 'BULK') {
+            const bulkStudents = Array.isArray(request.students) ? request.students : [];
+            if (bulkStudents.length === 0) {
+                return res.status(400).json({ message: 'Bulk request has no student entries.' });
+            }
+
+            const feeHeads = await FeeHead.find({}).lean();
+            const { codeMap } = buildFeeHeadMaps(feeHeads);
+
+            const errors = [];
+            let saved = 0;
+            const CONCURRENCY = 5;
+
+            for (let i = 0; i < bulkStudents.length; i += CONCURRENCY) {
+                const chunk = bulkStudents.slice(i, i + CONCURRENCY);
+                const results = await Promise.allSettled(
+                    chunk.map(async (s) => {
+                        const result = await _saveStudentConcessions({
+                            admissionNumber: s.admissionNumber,
+                            pinNo: s.pinNo,
+                            studentName: s.studentName,
+                            college: s.college || request.college,
+                            course: s.course || request.course,
+                            branch: s.branch || request.branch,
+                            batch: s.batch || request.batch,
+                            category: s.category,
+                            concessions: s.concessions || [],
+                            feeHeads,
+                            codeMap,
+                            user: req.user,
+                            merge: true
+                        });
+                        return { ...result, admissionNumber: s.admissionNumber };
+                    })
+                );
+
+                for (const outcome of results) {
+                    if (outcome.status === 'rejected') {
+                        errors.push({ admissionNumber: '?', message: outcome.reason?.message || String(outcome.reason) });
+                    } else if (!outcome.value.ok) {
+                        errors.push({ admissionNumber: outcome.value.admissionNumber, message: outcome.value.message });
+                    } else {
+                        saved++;
+                    }
+                }
+            }
+
+            if (saved === 0 && errors.length > 0) {
+                return res.status(400).json({
+                    message: errors[0].message || 'Failed to approve bulk request.',
+                    warnings: errors.map(e => `${e.admissionNumber}: ${e.message}`)
+                });
+            }
+
+            request.status = 'APPROVED';
+            request.approvedBy = req.user?.username || 'Unknown';
+            request.approvedByName = req.user?.name || '';
+            request.concessionGivenBy = concessionGivenBy || '';
+            await request.save();
+
+            return res.json({
+                message: `Bulk concession request approved (${saved} of ${bulkStudents.length} students updated).`,
+                request,
+                saved,
+                total: bulkStudents.length,
+                errors
+            });
+        }
 
         const { admissionNumber, pinNo, studentName, college, course, branch, batch, category, concessions } = request;
 
