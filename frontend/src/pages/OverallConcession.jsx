@@ -220,6 +220,11 @@ const OverallConcession = () => {
     // ── bulk load options ─────────────────────────────────────────────────
     const [bulkApplyMode, setBulkApplyMode] = useState({}); // { [fhId]: 'single' | 'year' | 'all' }
     const [bulkRemarks, setBulkRemarks] = useState({}); // { [admissionNumber_yr]: string }
+    const [bulkInitialAmounts, setBulkInitialAmounts] = useState({});
+    const [bulkInitialTypes, setBulkInitialTypes] = useState({});
+    const [bulkInitialRemarks, setBulkInitialRemarks] = useState({});
+    const [bulkConfirmPayload, setBulkConfirmPayload] = useState(null);
+    const [bulkEditStudents, setBulkEditStudents] = useState([]);
     const [bulkQuotaFilter, setBulkQuotaFilter] = useState(''); // stud_type filter for bulk load
     const [quotaOptions,   setQuotaOptions]   = useState([]); // distinct quota codes from student_quotas table
 
@@ -1489,6 +1494,7 @@ const OverallConcession = () => {
         setModalStructures([]);
         setIsEditingRequest(false);
         setEditRows([]);
+        setBulkEditStudents([]);
         setEditNewHeadId('');
         setReferenceDraft('');
         setRefSearchTerm('');
@@ -1647,6 +1653,7 @@ const OverallConcession = () => {
         setErrorMessage('');
         setIsEditingRequest(false);
         setEditRows([]);
+        setBulkEditStudents([]);
         setEditNewHeadId('');
         setReferenceDraft(String(req?.referenceName || '').trim());
         setRemarksDraft(String(req?.remarks || '').trim());
@@ -1714,6 +1721,7 @@ const OverallConcession = () => {
     const cancelEditingRequest = () => {
         setIsEditingRequest(false);
         setEditRows([]);
+        setBulkEditStudents([]);
         setEditNewHeadId('');
     };
 
@@ -1781,6 +1789,93 @@ const OverallConcession = () => {
             const data = err.response?.data;
             const warningText = Array.isArray(data?.warnings) && data.warnings.length ? data.warnings.join(' ') : '';
             setErrorMessage(warningText || data?.message || 'Failed to update request.');
+            setTimeout(() => setErrorMessage(''), 8000);
+        } finally { setEditSaveBusy(false); }
+    };
+
+    const startEditingBulkRequest = () => {
+        if (!selectedRequest || selectedRequest.requestType !== 'BULK') return;
+        const cloned = (selectedRequest.students || []).map(st => ({
+            ...st,
+            concessions: (st.concessions || []).map(c => ({
+                ...c,
+                amount: String(c.amount ?? ''),
+                concessionType: normalizeConcessionType(c.concessionType || 'REVISED'),
+                remarks: c.remarks || ''
+            }))
+        }));
+        setBulkEditStudents(cloned);
+        setIsEditingRequest(true);
+        setErrorMessage('');
+    };
+
+    const cancelEditingBulkRequest = () => {
+        setIsEditingRequest(false);
+        setBulkEditStudents([]);
+        setErrorMessage('');
+    };
+
+    const updateBulkEditEntry = (admNo, cIdx, field, value) => {
+        setBulkEditStudents(prev => prev.map(st => {
+            if (st.admissionNumber !== admNo) return st;
+            const nextConcs = st.concessions.map((c, idx) => idx === cIdx ? { ...c, [field]: value } : c);
+            return { ...st, concessions: nextConcs };
+        }));
+    };
+
+    const removeBulkEditEntry = (admNo, cIdx) => {
+        setBulkEditStudents(prev => prev
+            .map(st => st.admissionNumber !== admNo ? st : {
+                ...st,
+                concessions: st.concessions.filter((_, idx) => idx !== cIdx)
+            })
+            .filter(st => st.concessions.length > 0)
+        );
+    };
+
+    const saveEditedBulkRequest = async () => {
+        if (!selectedRequest || selectedRequest.requestType !== 'BULK') return;
+        const payloadStudents = bulkEditStudents
+            .map(st => ({
+                admissionNumber: st.admissionNumber,
+                studentName: st.studentName,
+                pinNo: st.pinNo,
+                concessions: (st.concessions || [])
+                    .filter(c => c.amount !== '' && c.amount !== null && c.amount !== undefined && Number.isFinite(Number(c.amount)))
+                    .map(c => ({
+                        feeHeadId: normalizeFeeHeadId(c.feeHeadId),
+                        feeHeadCode: c.feeHeadCode || '',
+                        studentYear: Number(c.studentYear),
+                        semester: c.semester ?? null,
+                        amount: Number(c.amount),
+                        concessionType: normalizeConcessionType(c.concessionType),
+                        remarks: c.remarks || ''
+                    }))
+            }))
+            .filter(st => st.concessions.length > 0);
+
+        if (payloadStudents.length === 0) {
+            setErrorMessage('At least one student with a valid amount is required.');
+            setTimeout(() => setErrorMessage(''), 5000);
+            return;
+        }
+
+        setEditSaveBusy(true);
+        try {
+            const res = await api.put(`/overall-concessions/requests/${selectedRequest._id}`, {
+                students: payloadStudents
+            });
+            const updated = res.data.request;
+            setSelectedRequest(prev => ({ ...prev, ...updated }));
+            setRequests(list => list.map(r => (r._id === updated._id ? { ...r, ...updated } : r)));
+            setIsEditingRequest(false);
+            setBulkEditStudents([]);
+            setSuccessMessage('Bulk request updated successfully.');
+            setTimeout(() => setSuccessMessage(''), 3000);
+        } catch (err) {
+            const data = err.response?.data;
+            const warningText = Array.isArray(data?.warnings) && data.warnings.length ? data.warnings.join(' ') : '';
+            setErrorMessage(warningText || data?.message || 'Failed to update bulk request.');
             setTimeout(() => setErrorMessage(''), 8000);
         } finally { setEditSaveBusy(false); }
     };
@@ -1954,6 +2049,9 @@ const OverallConcession = () => {
             setBulkAmounts(amounts);
             setBulkConcTypes(types);
             setBulkRemarks(remarks);
+            setBulkInitialAmounts({ ...amounts });
+            setBulkInitialTypes({ ...types });
+            setBulkInitialRemarks({ ...remarks });
             setBulkLoaded(true);
         } catch { setBulkError('Failed to load students.'); }
         finally { setLoading(false); }
@@ -1986,66 +2084,105 @@ const OverallConcession = () => {
         });
     };
 
-    const handleBulkSaveAll = async () => {
+    const handleBulkSaveAll = () => {
+        setBulkError(''); setBulkSuccess('');
+        const numYears = courseYears[filters.course] || 4;
+        const studentsPayload = bulkStudents.map(s => {
+            const concessions = [];
+            for (let yr = 1; yr <= numYears; yr++) {
+                bulkSelectedHeads.forEach(fhId => {
+                    const key = `${s.admission_number}_${yr}_${fhId}`;
+                    const typeKey = `${s.admission_number}_${fhId}`;
+                    const remKey = `${s.admission_number}_${yr}`;
+
+                    const val = bulkAmounts[key];
+                    const initVal = bulkInitialAmounts[key];
+                    const concType = bulkConcTypes[typeKey] || 'REVISED';
+                    const initType = bulkInitialTypes[typeKey] || 'REVISED';
+                    const rem = bulkRemarks[remKey] || '';
+                    const initRem = bulkInitialRemarks[remKey] || '';
+
+                    // Null/blank → skip (preserve existing, don't modify)
+                    if (val === undefined || val === null || String(val).trim() === '') return;
+
+                    const num = Number(val);
+                    if (!Number.isFinite(num)) return;
+
+                    // Zero + REVISED → include with amount=0 so backend resolves full demand as concession
+                    // Zero + CONCESSION → skip (0 concession means no change)
+                    if (num === 0 && concType !== 'REVISED') return;
+
+                    const amountChanged = String(val).trim() !== String(initVal ?? '').trim();
+                    const typeChanged = initVal !== undefined && concType !== initType;
+                    const remarksChanged = initVal !== undefined && rem !== initRem;
+
+                    // Only include entries that were actually edited since load
+                    if (!amountChanged && !typeChanged && !remarksChanged) return;
+
+                    const fh = feeHeads.find(h => h._id === fhId);
+                    concessions.push({
+                        feeHeadId: fhId,
+                        feeHeadCode: fh?.code || '',
+                        feeHeadName: fh?.name || fh?.code || '',
+                        studentYear: yr,
+                        semester: null,
+                        amount: num,
+                        previousAmount: initVal !== undefined && String(initVal).trim() !== '' ? Number(initVal) : null,
+                        concessionType: concType,
+                        remarks: rem
+                    });
+                });
+            }
+            return {
+                admissionNumber: s.admission_number,
+                pinNo: s.pin_no,
+                studentName: s.student_name,
+                college: s.college,
+                course: s.course,
+                branch: s.branch,
+                batch: s.batch,
+                category: s.stud_type || 'Regular',
+                concessions
+            };
+        }).filter(s => s.concessions.length > 0);
+
+        if (studentsPayload.length === 0) {
+            setBulkError('No changes detected. Edit at least one student amount before submitting.');
+            return;
+        }
+
+        setBulkConfirmPayload(studentsPayload);
+    };
+
+    const handleConfirmBulkSave = async () => {
+        if (!bulkConfirmPayload || bulkConfirmPayload.length === 0) return;
         setBulkSaving(true); setBulkError(''); setBulkSuccess('');
         try {
-            const numYears = courseYears[filters.course] || 4;
-            const studentsPayload = bulkStudents.map(s => {
-                const concessions = [];
-                for (let yr = 1; yr <= numYears; yr++) {
-                    bulkSelectedHeads.forEach(fhId => {
-                        const key = `${s.admission_number}_${yr}_${fhId}`;
-                        const val = bulkAmounts[key];
-                        const concType = bulkConcTypes[`${s.admission_number}_${fhId}`] || 'REVISED';
-
-                        // Null/blank → skip (preserve existing, don't modify)
-                        if (val === undefined || val === null || String(val).trim() === '') return;
-
-                        const num = Number(val);
-                        if (!Number.isFinite(num)) return;
-
-                        // Zero + REVISED → include with amount=0 so backend resolves full demand as concession
-                        // Zero + CONCESSION → skip (0 concession means no change)
-                        if (num === 0 && concType !== 'REVISED') return;
-
-                        const fh = feeHeads.find(h => h._id === fhId);
-                        concessions.push({
-                            feeHeadId: fhId,
-                            feeHeadCode: fh?.code || '',
-                            studentYear: yr,
-                            semester: null,
-                            amount: num,
-                            concessionType: concType,
-                            remarks: bulkRemarks[`${s.admission_number}_${yr}`] || ''
-                        });
-                    });
-                }
-                return {
-                    admissionNumber: s.admission_number,
-                    pinNo: s.pin_no,
-                    studentName: s.student_name,
-                    college: s.college,
-                    course: s.course,
-                    branch: s.branch,
-                    batch: s.batch,
-                    category: s.stud_type || 'Regular',
-                    concessions
-                };
-            }).filter(s => s.concessions.length > 0);
-
-            if (studentsPayload.length === 0) {
-                setBulkError('No amounts entered for any student.');
-                setBulkSaving(false);
-                return;
-            }
-
-            const res = await api.post('/overall-concessions/bulk-multi', { students: studentsPayload });
+            const payloadToSend = bulkConfirmPayload;
+            const res = await api.post('/overall-concessions/bulk-multi', { students: payloadToSend });
             const d = res.data;
+            setBulkConfirmPayload(null);
+
+            // Sync initial snapshot with newly submitted values so unchanged rows aren't re-submitted
+            const nextInitAmounts = { ...bulkInitialAmounts };
+            const nextInitTypes = { ...bulkInitialTypes };
+            const nextInitRemarks = { ...bulkInitialRemarks };
+            payloadToSend.forEach(st => {
+                (st.concessions || []).forEach(c => {
+                    nextInitAmounts[`${st.admissionNumber}_${c.studentYear}_${c.feeHeadId}`] = String(c.amount);
+                    nextInitTypes[`${st.admissionNumber}_${c.feeHeadId}`] = c.concessionType;
+                    if (c.remarks) nextInitRemarks[`${st.admissionNumber}_${c.studentYear}`] = c.remarks;
+                });
+            });
+            setBulkInitialAmounts(nextInitAmounts);
+            setBulkInitialTypes(nextInitTypes);
+            setBulkInitialRemarks(nextInitRemarks);
+
             if (d.isRequest) {
                 setBulkSuccess(d.message || `Bulk concession request submitted for approval (${d.saved} of ${d.total} students).${d.errors?.length ? ` ${d.errors.length} errors.` : ''}`);
                 setPendingAdmSet(prev => {
                     const next = new Set(prev);
-                    studentsPayload.forEach(s => {
+                    payloadToSend.forEach(s => {
                         if (s.admissionNumber) next.add(s.admissionNumber);
                     });
                     return next;
@@ -3550,7 +3687,7 @@ const OverallConcession = () => {
                             {/* Request detail modal */}
                             {selectedRequest && selectedRequest.requestType === 'BULK' && (() => {
                                 const req = selectedRequest;
-                                const bulkStudentsList = req.students || [];
+                                const bulkStudentsList = isEditingRequest ? bulkEditStudents : (req.students || []);
                                 return (
                                     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
                                         <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -3601,6 +3738,7 @@ const OverallConcession = () => {
                                                                     <th className="px-3 py-2.5 text-center">Type</th>
                                                                     <th className="px-3 py-2.5 text-right">Amount</th>
                                                                     <th className="px-3 py-2.5 text-left">Remarks</th>
+                                                                    {isEditingRequest && <th className="px-2 py-2.5 text-center">Action</th>}
                                                                 </tr>
                                                             </thead>
                                                             <tbody className="divide-y divide-slate-100">
@@ -3624,12 +3762,60 @@ const OverallConcession = () => {
                                                                             <td className="px-3 py-2 font-medium text-slate-800">{c.feeHeadName || c.feeHeadCode || c.feeHeadId}</td>
                                                                             <td className="px-3 py-2 text-center font-semibold text-slate-700">Yr {c.studentYear}</td>
                                                                             <td className="px-3 py-2 text-center">
-                                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${c.concessionType === 'CONCESSION' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
-                                                                                    {c.concessionType || 'REVISED'}
-                                                                                </span>
+                                                                                {isEditingRequest ? (
+                                                                                    <select
+                                                                                        value={c.concessionType || 'REVISED'}
+                                                                                        onChange={e => updateBulkEditEntry(st.admissionNumber, cIdx, 'concessionType', e.target.value)}
+                                                                                        className="px-1.5 py-1 text-[11px] font-semibold border border-slate-300 rounded bg-white text-slate-700"
+                                                                                    >
+                                                                                        <option value="REVISED">REVISED</option>
+                                                                                        <option value="CONCESSION">CONCESSION</option>
+                                                                                    </select>
+                                                                                ) : (
+                                                                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${c.concessionType === 'CONCESSION' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
+                                                                                        {c.concessionType || 'REVISED'}
+                                                                                    </span>
+                                                                                )}
                                                                             </td>
-                                                                            <td className="px-3 py-2 text-right font-bold text-slate-900">₹{Number(c.amount || 0).toLocaleString('en-IN')}</td>
-                                                                            <td className="px-3 py-2 text-slate-500">{c.remarks || '—'}</td>
+                                                                            <td className="px-3 py-2 text-right font-bold text-slate-900">
+                                                                                {isEditingRequest ? (
+                                                                                    <input
+                                                                                        type="number"
+                                                                                        min="0"
+                                                                                        value={c.amount}
+                                                                                        onChange={e => updateBulkEditEntry(st.admissionNumber, cIdx, 'amount', e.target.value)}
+                                                                                        onWheel={e => e.target.blur()}
+                                                                                        className="w-24 px-2 py-1 text-xs text-right border border-slate-300 rounded bg-white"
+                                                                                    />
+                                                                                ) : (
+                                                                                    `₹${Number(c.amount || 0).toLocaleString('en-IN')}`
+                                                                                )}
+                                                                            </td>
+                                                                            <td className="px-3 py-2 text-slate-500">
+                                                                                {isEditingRequest ? (
+                                                                                    <input
+                                                                                        type="text"
+                                                                                        value={c.remarks || ''}
+                                                                                        onChange={e => updateBulkEditEntry(st.admissionNumber, cIdx, 'remarks', e.target.value)}
+                                                                                        placeholder="Remarks..."
+                                                                                        className="w-32 px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+                                                                                    />
+                                                                                ) : (
+                                                                                    c.remarks || '—'
+                                                                                )}
+                                                                            </td>
+                                                                            {isEditingRequest && (
+                                                                                <td className="px-2 py-2 text-center">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => removeBulkEditEntry(st.admissionNumber, cIdx)}
+                                                                                        className="p-1 text-rose-500 hover:bg-rose-50 rounded transition"
+                                                                                        title="Remove entry"
+                                                                                    >
+                                                                                        <Trash2 size={13} />
+                                                                                    </button>
+                                                                                </td>
+                                                                            )}
                                                                         </tr>
                                                                     ))
                                                                 ))}
@@ -3653,12 +3839,29 @@ const OverallConcession = () => {
                                             </div>
 
                                             <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2">
-                                                <button onClick={closeRequestModal}
-                                                    className="px-3 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
-                                                    Close
-                                                </button>
-                                                {req.status === 'PENDING' && modalMode === 'view' && canRequestsWrite && (
+                                                {isEditingRequest ? (
                                                     <>
+                                                        <button onClick={cancelEditingBulkRequest} disabled={editSaveBusy}
+                                                            className="px-3 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                                                            Cancel
+                                                        </button>
+                                                        <button onClick={saveEditedBulkRequest} disabled={editSaveBusy}
+                                                            className="px-4 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition disabled:opacity-50 flex items-center gap-1 shadow-sm">
+                                                            <Save size={13} /> {editSaveBusy ? 'Saving...' : 'Save Changes'}
+                                                        </button>
+                                                    </>
+                                                ) : (
+                                                    <button onClick={closeRequestModal}
+                                                        className="px-3 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                                                        Close
+                                                    </button>
+                                                )}
+                                                {req.status === 'PENDING' && modalMode === 'view' && !isEditingRequest && canRequestsWrite && (
+                                                    <>
+                                                        <button onClick={startEditingBulkRequest}
+                                                            className="px-4 py-2 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition flex items-center gap-1">
+                                                            <Pencil size={13} /> Edit
+                                                        </button>
                                                         <button onClick={() => setModalMode('reject')}
                                                             className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition flex items-center gap-1 shadow-sm">
                                                             <XCircle size={13} /> Reject
@@ -4948,28 +5151,37 @@ const OverallConcession = () => {
                                                                     )}
                                                                     <td className="px-3 py-2 border border-slate-200 text-center font-bold text-slate-600">{yr === 1 ? '1st' : yr === 2 ? '2nd' : yr === 3 ? '3rd' : `${yr}th`} Yr</td>
                                                                     <td className="px-1 py-1 border border-slate-200">
-                                                                        <input
-                                                                            type="text"
-                                                                            placeholder="Remarks"
-                                                                            className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none"
-                                                                            value={bulkRemarks[`${s.admission_number}_${yr}`] || ''}
-                                                                            onChange={e => {
-                                                                                const val = e.target.value;
-                                                                                setBulkRemarks(prev => ({
-                                                                                    ...prev,
-                                                                                    [`${s.admission_number}_${yr}`]: val
-                                                                                }));
-                                                                            }}
-                                                                        />
+                                                                        {(() => {
+                                                                            const remKey = `${s.admission_number}_${yr}`;
+                                                                            const isRemEdited = String(bulkRemarks[remKey] || '') !== String(bulkInitialRemarks[remKey] || '');
+                                                                            return (
+                                                                                <input
+                                                                                    type="text"
+                                                                                    placeholder="Remarks"
+                                                                                    className={`w-full px-2 py-1.5 text-xs border rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none transition ${isRemEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 text-blue-900 font-medium' : 'border-slate-200'}`}
+                                                                                    value={bulkRemarks[remKey] || ''}
+                                                                                    onChange={e => {
+                                                                                        const val = e.target.value;
+                                                                                        setBulkRemarks(prev => ({
+                                                                                            ...prev,
+                                                                                            [remKey]: val
+                                                                                        }));
+                                                                                    }}
+                                                                                />
+                                                                            );
+                                                                        })()}
                                                                     </td>
                                                                     {selectedFeeHeadObjs.map(fh => {
                                                                         const cellKey = `${s.admission_number}_${yr}_${fh._id}`;
+                                                                        const typeKey = `${s.admission_number}_${fh._id}`;
+                                                                        const isAmtEdited = String(bulkAmounts[cellKey] ?? '').trim() !== String(bulkInitialAmounts[cellKey] ?? '').trim()
+                                                                            || (bulkInitialAmounts[cellKey] !== undefined && (bulkConcTypes[typeKey] || 'REVISED') !== (bulkInitialTypes[typeKey] || 'REVISED'));
                                                                         return (
-                                                                            <td key={cellKey} className="px-1 py-1 border border-slate-200">
+                                                                            <td key={cellKey} className={`px-1 py-1 border border-slate-200 ${isAmtEdited ? 'bg-blue-50/40' : ''}`}>
                                                                                 <input
                                                                                     type="number"
                                                                                     min="0"
-                                                                                    className="w-full px-2 py-1.5 text-xs text-right border border-slate-200 rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none"
+                                                                                    className={`w-full px-2 py-1.5 text-xs text-right border rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none transition ${isAmtEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 font-bold text-blue-900' : 'border-slate-200'}`}
                                                                                     placeholder="—"
                                                                                     value={bulkAmounts[cellKey] ?? ''}
                                                                                     onChange={e => handleBulkAmountChange(s.admission_number, yr, fh._id, e.target.value)}
@@ -4988,15 +5200,15 @@ const OverallConcession = () => {
 
                                         {/* Save bar */}
                                         <div className="p-4 border-t border-slate-200 flex items-center justify-between sticky bottom-0 bg-white rounded-b-xl">
-                                            <span className="text-xs text-slate-500">{sortedBulkStudents.length} students{bulkQuotaFilter ? ` (${bulkQuotaFilter} quota)` : ''}</span>
+                                            <span className="text-xs text-slate-500">{bulkQuotaFilter ? `${bulkQuotaFilter} quota` : ''}</span>
                                             <button onClick={handleBulkSaveAll} disabled={bulkSaving}
                                                 className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2">
                                                 {bulkSaving ? (
                                                     <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> {isSuperAdmin ? 'Saving...' : 'Submitting...'}</>
                                                 ) : isSuperAdmin ? (
-                                                    <><Save size={14} /> Save All ({sortedBulkStudents.length} students)</>
+                                                    <><Save size={14} /> Save All</>
                                                 ) : (
-                                                    <><Send size={14} /> Submit Request ({sortedBulkStudents.length} students)</>
+                                                    <><Send size={14} /> Submit Request</>
                                                 )}
                                             </button>
                                         </div>
@@ -5008,6 +5220,84 @@ const OverallConcession = () => {
                                 <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-12 text-center">
                                     <User size={40} className="mx-auto text-slate-300 mb-3" />
                                     <p className="text-sm text-slate-500">No students found matching the selected filters.</p>
+                                </div>
+                            )}
+
+                            {/* Bulk confirmation popup */}
+                            {bulkConfirmPayload && (
+                                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+                                    <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+                                        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                                            <div>
+                                                <h3 className="text-sm font-black text-slate-900">
+                                                    {isSuperAdmin ? 'Confirm Bulk Save' : 'Confirm Bulk Request Submission'}
+                                                </h3>
+                                                <p className="text-xs text-slate-500 mt-0.5">
+                                                    {bulkConfirmPayload.length} edited {bulkConfirmPayload.length === 1 ? 'student' : 'students'} will be {isSuperAdmin ? 'saved directly' : 'submitted as a single request for approval'}.
+                                                </p>
+                                            </div>
+                                            <button onClick={() => setBulkConfirmPayload(null)} disabled={bulkSaving}
+                                                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition">
+                                                <X size={16} />
+                                            </button>
+                                        </div>
+
+                                        <div className="flex-1 overflow-y-auto p-4">
+                                            <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+                                                <thead>
+                                                    <tr className="bg-slate-50 text-slate-500 text-[10px] uppercase border-b border-slate-200">
+                                                        <th className="px-3 py-2 text-left">Student</th>
+                                                        <th className="px-3 py-2 text-left">Fee Head / Year</th>
+                                                        <th className="px-3 py-2 text-center">Type</th>
+                                                        <th className="px-3 py-2 text-right">Amount</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {bulkConfirmPayload.map((st, sIdx) => (
+                                                        st.concessions.map((c, cIdx) => (
+                                                            <tr key={`${st.admissionNumber}_${sIdx}_${cIdx}`} className="hover:bg-slate-50/70">
+                                                                {cIdx === 0 && (
+                                                                    <td rowSpan={st.concessions.length} className="px-3 py-2 align-top">
+                                                                        <div className="font-bold text-slate-900">{st.studentName}</div>
+                                                                        <div className="text-[10px] text-slate-500">Adm: {st.admissionNumber}{st.pinNo ? ` · Pin: ${st.pinNo}` : ''}</div>
+                                                                    </td>
+                                                                )}
+                                                                <td className="px-3 py-2 text-slate-700 font-medium">
+                                                                    {c.feeHeadName || c.feeHeadCode} · <span className="text-slate-500">Yr {c.studentYear}</span>
+                                                                </td>
+                                                                <td className="px-3 py-2 text-center">
+                                                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${c.concessionType === 'CONCESSION' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-700'}`}>
+                                                                        {c.concessionType}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="px-3 py-2 text-right font-bold text-slate-900">
+                                                                    {c.previousAmount !== null && c.previousAmount !== c.amount && (
+                                                                        <span className="text-[10px] text-slate-400 line-through mr-1.5">₹{Number(c.previousAmount).toLocaleString('en-IN')}</span>
+                                                                    )}
+                                                                    ₹{Number(c.amount).toLocaleString('en-IN')}
+                                                                </td>
+                                                            </tr>
+                                                        ))
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+                                            <button type="button" onClick={() => setBulkConfirmPayload(null)} disabled={bulkSaving}
+                                                className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                                                Cancel
+                                            </button>
+                                            <button type="button" onClick={handleConfirmBulkSave} disabled={bulkSaving}
+                                                className="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm">
+                                                {bulkSaving ? (
+                                                    <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> {isSuperAdmin ? 'Saving...' : 'Submitting...'}</>
+                                                ) : (
+                                                    <><Check size={14} /> {isSuperAdmin ? `Confirm & Save (${bulkConfirmPayload.length})` : `Confirm & Submit (${bulkConfirmPayload.length})`}</>
+                                                )}
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             )}
                         </div>

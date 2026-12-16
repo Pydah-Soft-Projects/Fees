@@ -1790,11 +1790,6 @@ const approveConcessionRequest = async (req, res) => {
 // @route   PUT /api/overall-concessions/requests/:id
 const updateConcessionRequestEntries = async (req, res) => {
     try {
-        const { concessions } = req.body;
-        if (!Array.isArray(concessions) || concessions.length === 0) {
-            return res.status(400).json({ message: 'At least one concession entry is required.' });
-        }
-
         const request = await OverallConcessionRequest.findById(req.params.id);
         if (!request) return res.status(404).json({ message: 'Request not found' });
         if (request.status !== 'PENDING') {
@@ -1803,6 +1798,113 @@ const updateConcessionRequestEntries = async (req, res) => {
 
         const feeHeads = await FeeHead.find({}).lean();
         const { codeMap } = buildFeeHeadMaps(feeHeads);
+
+        // Handle BULK request editing
+        if (request.requestType === 'BULK') {
+            const { students } = req.body;
+            if (!Array.isArray(students) || students.length === 0) {
+                return res.status(400).json({ message: 'At least one student with concession entries is required.' });
+            }
+
+            const existingByAdm = new Map((request.students || []).map(s => [String(s.admissionNumber).trim(), s]));
+            const admList = [...new Set(students.map(s => String(s.admissionNumber || '').trim()).filter(Boolean))];
+            const sqlStudentMap = {};
+            if (admList.length > 0) {
+                const [sqlRows] = await db.query(
+                    `SELECT admission_number, student_name, pin_no, college, course, branch, batch, stud_type
+                     FROM students WHERE admission_number IN (?)`,
+                    [admList]
+                );
+                sqlRows.forEach(r => { sqlStudentMap[String(r.admission_number).trim()] = r; });
+            }
+
+            const updatedStudents = [];
+            for (const s of students) {
+                const adm = String(s.admissionNumber || '').trim();
+                if (!adm) continue;
+                const prevSt = existingByAdm.get(adm);
+                const sqlSt = sqlStudentMap[adm];
+                const normalizedEntries = (s.concessions || []).map(c => {
+                    const resolvedId = resolveFeeHeadId(c, codeMap);
+                    const resolvedFh = feeHeads.find(fh => fh._id.toString() === resolvedId);
+                    return formatConcessionEntry({
+                        feeHeadId:      resolvedId,
+                        feeHeadCode:    resolvedFh ? resolvedFh.code : (c.feeHeadCode || ''),
+                        studentYear:    Number(c.studentYear),
+                        semester:       normalizeSemester(c.semester),
+                        amount:         getConcessionAmount(c),
+                        concessionType: c.concessionType,
+                        remarks:        c.remarks
+                    });
+                }).filter(e => e.feeHeadId && e.studentYear);
+
+                if (normalizedEntries.length === 0) continue;
+
+                const resolvedCollege = sqlSt?.college || prevSt?.college || request.college;
+                const resolvedCourse = sqlSt?.course || prevSt?.course || request.course;
+                const resolvedBranch = sqlSt?.branch || prevSt?.branch || request.branch;
+                const resolvedBatch = sqlSt?.batch || prevSt?.batch || request.batch;
+                const resolvedCategory = sqlSt?.stud_type || prevSt?.category || 'Regular';
+
+                const validation = await validateRevisedEntriesAgainstStructures({
+                    entries: normalizedEntries,
+                    college: resolvedCollege,
+                    course: resolvedCourse,
+                    branch: resolvedBranch,
+                    batch: resolvedBatch,
+                    category: resolvedCategory,
+                    admissionNumber: adm,
+                    codeMap
+                });
+                if (!validation.ok) {
+                    return res.status(400).json({ message: `${adm}: ${validation.message}`, warnings: validation.warnings });
+                }
+
+                updatedStudents.push({
+                    admissionNumber: adm,
+                    studentName: sqlSt?.student_name || prevSt?.studentName || s.studentName || '',
+                    pinNo: sqlSt?.pin_no || prevSt?.pinNo || s.pinNo || '-',
+                    college: resolvedCollege,
+                    course: resolvedCourse,
+                    branch: resolvedBranch,
+                    batch: resolvedBatch,
+                    category: resolvedCategory,
+                    concessions: normalizedEntries
+                });
+            }
+
+            if (updatedStudents.length === 0) {
+                return res.status(400).json({ message: 'No valid student concession entries provided.' });
+            }
+
+            request.students = updatedStudents;
+            request.studentName = `Bulk Request (${updatedStudents.length} Students)`;
+            if (req.body.remarks !== undefined) {
+                request.remarks = String(req.body.remarks ?? '').trim();
+            }
+            await request.save();
+
+            const enrichedObj = request.toObject();
+            enrichedObj.students = enrichedObj.students.map(st => ({
+                ...st,
+                studentQuota: sqlStudentMap[st.admissionNumber]?.stud_type || st.category || '',
+                concessions: (st.concessions || []).map(c => {
+                    const fh = feeHeads.find(f => f._id.toString() === String(c.feeHeadId));
+                    return {
+                        ...c,
+                        feeHeadName: fh ? fh.name : (c.feeHeadCode || 'Unknown')
+                    };
+                })
+            }));
+            enrichedObj.totalEntries = enrichedObj.students.reduce((acc, st) => acc + (st.concessions?.length || 0), 0);
+
+            return res.json({ message: 'Bulk request updated successfully.', request: enrichedObj });
+        }
+
+        const { concessions } = req.body;
+        if (!Array.isArray(concessions) || concessions.length === 0) {
+            return res.status(400).json({ message: 'At least one concession entry is required.' });
+        }
 
         const normalizedEntries = concessions.map(c => {
             const resolvedId = resolveFeeHeadId(c, codeMap);
