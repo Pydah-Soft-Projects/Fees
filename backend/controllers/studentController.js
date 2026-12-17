@@ -42,7 +42,7 @@ const getStudents = async (req, res) => {
       SELECT 
         id, admission_number, student_name, father_name, caste, 
         college, course, branch, student_mobile, parent_mobile1, parent_mobile2,
-        student_status, current_year, current_semester, pin_no, stud_type, batch, email,
+        student_status, fee_status, current_year, current_semester, pin_no, stud_type, batch, email,
         college_id, course_id, branch_id, category_id
       FROM students
     `;
@@ -356,12 +356,17 @@ const getStudentByAdmissionNumber = async (req, res) => {
 
     // student_photo is LONGTEXT (base64) — exclude by default so Fee Collection opens fast
     const sql = includePhoto
-      ? `SELECT * FROM students WHERE admission_number = ?`
+      ? `SELECT *,
+                JSON_UNQUOTE(JSON_EXTRACT(student_data, '$.permit_ending_date')) AS permit_ending_date,
+                JSON_UNQUOTE(JSON_EXTRACT(student_data, '$.permit_remarks')) AS permit_remarks
+         FROM students WHERE admission_number = ?`
       : `SELECT id, admission_number, pin_no, student_name, student_mobile, father_name,
                 email, gender, caste, college, course, branch, batch, stud_type, scholar_status,
                 current_year, current_semester, student_status, fee_status, registration_status,
                 parent_mobile1, parent_mobile2, student_address, dob, adhar_no,
-                college_id, course_id, branch_id, category_id
+                college_id, course_id, branch_id, category_id,
+                JSON_UNQUOTE(JSON_EXTRACT(student_data, '$.permit_ending_date')) AS permit_ending_date,
+                JSON_UNQUOTE(JSON_EXTRACT(student_data, '$.permit_remarks')) AS permit_remarks
          FROM students WHERE admission_number = ?`;
 
     const [rows] = await db.query(sql, [id]);
@@ -399,6 +404,31 @@ const getStudentByAdmissionNumber = async (req, res) => {
     } catch (meritErr) {
       rows[0].meritStatusRecords = [];
       rows[0].merit_status = [];
+    }
+
+    // Fallback to latest UPDATE_FEE_STATUS audit log if permit details are not in student_data
+    if (String(rows[0].fee_status || '').trim().toLowerCase() === 'permitted' && (!rows[0].permit_ending_date || rows[0].permit_ending_date === 'null' || !rows[0].permit_remarks || rows[0].permit_remarks === 'null')) {
+      try {
+        const [permitLogs] = await db.query(
+          `SELECT details FROM audit_logs
+           WHERE action_type = 'UPDATE_FEE_STATUS' AND entity_id = ?
+           ORDER BY id DESC LIMIT 1`,
+          [rows[0].admission_number]
+        );
+        if (permitLogs.length > 0 && permitLogs[0].details) {
+          const d = typeof permitLogs[0].details === 'string'
+            ? JSON.parse(permitLogs[0].details)
+            : permitLogs[0].details;
+          if ((!rows[0].permit_ending_date || rows[0].permit_ending_date === 'null') && d?.permit_ending_date) {
+            rows[0].permit_ending_date = d.permit_ending_date;
+          }
+          if ((!rows[0].permit_remarks || rows[0].permit_remarks === 'null') && d?.permit_remarks) {
+            rows[0].permit_remarks = d.permit_remarks;
+          }
+        }
+      } catch (_auditErr) {
+        // Non-fatal fallback
+      }
     }
 
     res.json(rows[0]);
@@ -643,11 +673,155 @@ const syncStudentFeesForCollection = async (req, res) => {
   }
 };
 
+// @desc    Update student SDMS fee_status (due, no due, permitted)
+// @route   PATCH /api/students/:id/fee-status
+const ALLOWED_SDMS_FEE_STATUSES = ['due', 'no due', 'permitted'];
+
+const getISTDateString = () => {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+};
+
+const updateStudentFeeStatus = async (req, res) => {
+  try {
+    const admissionNo = String(req.params.id || '').trim();
+    if (!admissionNo) {
+      return res.status(400).json({ message: 'Admission number is required' });
+    }
+
+    const rawStatus = req.body?.fee_status;
+    const normalizedStatus = String(rawStatus || '').trim().toLowerCase();
+    if (!ALLOWED_SDMS_FEE_STATUSES.includes(normalizedStatus)) {
+      return res.status(400).json({
+        message: 'Invalid fee status. Allowed values: due, no due, permitted'
+      });
+    }
+
+    const permitEndingDate = req.body?.permit_ending_date ? String(req.body.permit_ending_date).trim() : null;
+    const permitRemarks = req.body?.permit_remarks ? String(req.body.permit_remarks).trim() : null;
+
+    if (normalizedStatus === 'permitted') {
+      if (!permitEndingDate) {
+        return res.status(400).json({
+          message: 'Permit ending date is required when fee status is "permitted"'
+        });
+      }
+      if (!permitRemarks) {
+        return res.status(400).json({
+          message: 'Permit remarks are required when fee status is "permitted"'
+        });
+      }
+    }
+
+    const [rows] = await db.query(
+      'SELECT id, admission_number, college, fee_status, student_data FROM students WHERE admission_number = ?',
+      [admissionNo]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
+
+    const allowedColleges = await collegeScope.getUserCollegeNames(req.user);
+    if (allowedColleges && !collegeScope.isCollegeAllowed(rows[0].college, allowedColleges)) {
+      return res.status(403).json({ message: 'Access denied for this student' });
+    }
+
+    const [cols] = await db.query('SHOW COLUMNS FROM students');
+    const colSet = new Set(cols.map((c) => c.Field));
+
+    const isFeeCleared = ['no due', 'permitted'].includes(normalizedStatus);
+    const todayStr = getISTDateString();
+    const isPermitExpired = normalizedStatus === 'permitted' && permitEndingDate && permitEndingDate < todayStr;
+
+    const setClauses = ['fee_status = ?'];
+    const updateParams = [normalizedStatus];
+
+    if (colSet.has('permit_ending_date')) {
+      setClauses.push('permit_ending_date = ?');
+      updateParams.push(normalizedStatus === 'permitted' ? permitEndingDate : null);
+    }
+    if (colSet.has('permit_remarks')) {
+      setClauses.push('permit_remarks = ?');
+      updateParams.push(normalizedStatus === 'permitted' ? permitRemarks : null);
+    }
+    if (colSet.has('registration_status') && (!isFeeCleared || isPermitExpired)) {
+      setClauses.push('registration_status = ?');
+      updateParams.push('pending');
+    }
+
+    if (colSet.has('student_data')) {
+      let parsed = {};
+      try {
+        parsed = rows[0].student_data ? JSON.parse(rows[0].student_data) : {};
+      } catch (_e) {
+        parsed = {};
+      }
+      parsed.fee_status = normalizedStatus;
+      parsed['Fee Status'] = normalizedStatus;
+      if (normalizedStatus === 'permitted') {
+        parsed.permit_ending_date = permitEndingDate;
+        parsed['Permit Ending Date'] = permitEndingDate;
+        parsed.permit_remarks = permitRemarks;
+        parsed['Permit Remarks'] = permitRemarks;
+      } else {
+        delete parsed.permit_ending_date;
+        delete parsed['Permit Ending Date'];
+        delete parsed.permit_remarks;
+        delete parsed['Permit Remarks'];
+      }
+      if (!isFeeCleared || isPermitExpired) {
+        parsed.registration_status = 'pending';
+        parsed['Registration Status'] = 'pending';
+      }
+      setClauses.push('student_data = ?');
+      updateParams.push(JSON.stringify(parsed));
+    }
+
+    updateParams.push(admissionNo);
+    await db.query(
+      `UPDATE students SET ${setClauses.join(', ')} WHERE admission_number = ?`,
+      updateParams
+    );
+
+    // Log UPDATE_FEE_STATUS in SDMS audit_logs so SDMS Edit History reflects changes made from Fee Collection
+    try {
+      await db.query(
+        `INSERT INTO audit_logs (action_type, entity_type, entity_id, details, ip_address)
+         VALUES ('UPDATE_FEE_STATUS', 'STUDENT', ?, ?, ?)`,
+        [
+          admissionNo,
+          JSON.stringify({
+            fee_status: normalizedStatus,
+            permit_ending_date: normalizedStatus === 'permitted' ? permitEndingDate : null,
+            permit_remarks: normalizedStatus === 'permitted' ? permitRemarks : null,
+            source: 'fee_portal',
+            updated_by: req.user?.username || req.user?.name || req.user?.id || null
+          }),
+          req.ip || null
+        ]
+      );
+    } catch (_auditWriteErr) {
+      // Non-fatal
+    }
+
+    res.json({
+      message: 'Student fee status updated successfully',
+      admission_number: admissionNo,
+      fee_status: normalizedStatus,
+      permit_ending_date: normalizedStatus === 'permitted' ? permitEndingDate : null,
+      permit_remarks: normalizedStatus === 'permitted' ? permitRemarks : null
+    });
+  } catch (error) {
+    console.error('Error updating student fee status:', error);
+    res.status(500).json({ message: 'Failed to update student fee status' });
+  }
+};
+
 module.exports = {
   getStudents,
   getStudentMetadata,
   getStudentByAdmissionNumber,
   searchStudents,
   createStudent,
-  syncStudentFeesForCollection
+  syncStudentFeesForCollection,
+  updateStudentFeeStatus
 };

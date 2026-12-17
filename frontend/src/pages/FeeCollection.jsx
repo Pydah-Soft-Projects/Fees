@@ -52,6 +52,10 @@ const FeeCollection = () => {
     const [error, setError] = useState('');
     const [isDashLoading, setIsDashLoading] = useState(false); // Loading for student dashboard data
     const [isSyncingFees, setIsSyncingFees] = useState(false);
+    const [isUpdatingFeeStatus, setIsUpdatingFeeStatus] = useState(false);
+    const [showPermitModal, setShowPermitModal] = useState(false);
+    const [permitEndingDateInput, setPermitEndingDateInput] = useState('');
+    const [permitRemarksInput, setPermitRemarksInput] = useState('');
     const [expandedFeeRows, setExpandedFeeRows] = useState(new Set());
 
 
@@ -633,6 +637,86 @@ const FeeCollection = () => {
         } finally {
             setIsSyncingFees(false);
         }
+    };
+
+    const submitSdmsFeeStatusUpdate = async (normalizedStatus, extraPayload = {}) => {
+        if (!student?.admission_number || isUpdatingFeeStatus) return;
+
+        setIsUpdatingFeeStatus(true);
+        try {
+            const { data } = await api.patch(`/students/${encodeURIComponent(student.admission_number)}/fee-status`, {
+                fee_status: normalizedStatus,
+                ...extraPayload
+            });
+            const savedStatus = data?.fee_status || normalizedStatus;
+            const savedPermitDate = data?.permit_ending_date ?? extraPayload.permit_ending_date ?? null;
+            const savedPermitRemarks = data?.permit_remarks ?? extraPayload.permit_remarks ?? null;
+
+            setStudent((prev) => (
+                prev && String(prev.admission_number) === String(student.admission_number)
+                    ? {
+                        ...prev,
+                        fee_status: savedStatus,
+                        permit_ending_date: savedStatus === 'permitted' ? savedPermitDate : null,
+                        permit_remarks: savedStatus === 'permitted' ? savedPermitRemarks : null
+                    }
+                    : prev
+            ));
+            setAllStudents((prev) => prev.map((s) => (
+                String(s.admission_number) === String(student.admission_number)
+                    ? { ...s, fee_status: savedStatus }
+                    : s
+            )));
+            setShowPermitModal(false);
+            showToastMessage(`SDMS fee status updated to "${savedStatus.toUpperCase()}"`, 'success');
+        } catch (err) {
+            console.error('Error updating SDMS fee status:', err);
+            showToastMessage(err.response?.data?.message || 'Failed to update SDMS fee status.', 'error');
+        } finally {
+            setIsUpdatingFeeStatus(false);
+        }
+    };
+
+    const openPermitStatusModal = () => {
+        const rawDate = student?.permit_ending_date && student.permit_ending_date !== 'null'
+            ? String(student.permit_ending_date).slice(0, 10)
+            : '';
+        const rawRemarks = student?.permit_remarks && student.permit_remarks !== 'null'
+            ? String(student.permit_remarks)
+            : '';
+        setPermitEndingDateInput(rawDate);
+        setPermitRemarksInput(rawRemarks);
+        setShowPermitModal(true);
+    };
+
+    const handleUpdateSdmsFeeStatus = async (newStatus) => {
+        if (!student?.admission_number || !newStatus || isUpdatingFeeStatus) return;
+        const normalizedNew = String(newStatus).trim().toLowerCase();
+        const currentStatus = String(student.fee_status || '').trim().toLowerCase();
+        if (normalizedNew === currentStatus) return;
+
+        if (normalizedNew === 'permitted') {
+            openPermitStatusModal();
+            return;
+        }
+
+        await submitSdmsFeeStatusUpdate(normalizedNew);
+    };
+
+    const handleConfirmPermitStatus = async (e) => {
+        e.preventDefault();
+        if (!permitEndingDateInput) {
+            showToastMessage('Please select a permit ending date.', 'error');
+            return;
+        }
+        if (!permitRemarksInput.trim()) {
+            showToastMessage('Please enter permit remarks.', 'error');
+            return;
+        }
+        await submitSdmsFeeStatusUpdate('permitted', {
+            permit_ending_date: permitEndingDateInput,
+            permit_remarks: permitRemarksInput.trim()
+        });
     };
 
     const toggleFeeRowExpand = (feeId, e) => {
@@ -2081,7 +2165,7 @@ const FeeCollection = () => {
                                         </div>
 
                                         {/* Status / Balance - Reverted to simpler original style for right-alignment */}
-                                        <div className="flex flex-col gap-0.5 text-right shrink-0">
+                                        <div className="flex flex-col items-center md:items-end gap-0.5 text-right shrink-0">
                                             <div className="text-[9px] text-blue-200 uppercase font-bold">Total Due</div>
                                             <div className="text-base font-bold text-white leading-none">{fmtAmount(globalTotalDue)}</div>
                                             {globalScholarshipAmount > 0 && (
@@ -2089,6 +2173,69 @@ const FeeCollection = () => {
                                                     (Scholarship: {fmtAmount(globalScholarshipAmount)})
                                                 </div>
                                             )}
+                                            {(() => {
+                                                const rawStatus = String(student.fee_status || '').trim().toLowerCase();
+                                                const standardOptions = [
+                                                    { value: 'due', label: 'Due' },
+                                                    { value: 'no due', label: 'No Due' },
+                                                    { value: 'permitted', label: 'Permitted' }
+                                                ];
+                                                const isStandard = standardOptions.some(o => o.value === rawStatus);
+                                                const statusStyle =
+                                                    rawStatus === 'no due'
+                                                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/30'
+                                                        : rawStatus === 'permitted'
+                                                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/50 hover:bg-amber-500/30'
+                                                            : rawStatus === 'due'
+                                                                ? 'bg-rose-500/25 text-rose-100 border-rose-400/50 hover:bg-rose-500/35'
+                                                                : 'bg-blue-700/80 text-blue-100 border-blue-400/40 hover:bg-blue-700';
+
+                                                return (
+                                                    <div className="mt-1.5 flex flex-col items-center md:items-end gap-1">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span className="text-[9px] text-blue-200 uppercase font-bold tracking-wide" title="SDMS Student Fee Status">
+                                                                SDMS:
+                                                            </span>
+                                                            <select
+                                                                aria-label="SDMS Fee Status"
+                                                                title="Edit SDMS Fee Status"
+                                                                value={rawStatus}
+                                                                disabled={isUpdatingFeeStatus}
+                                                                onChange={(e) => handleUpdateSdmsFeeStatus(e.target.value)}
+                                                                className={`text-[10px] font-bold uppercase rounded px-2 py-0.5 border cursor-pointer outline-none transition-colors ${statusStyle} ${isUpdatingFeeStatus ? 'opacity-60 cursor-wait' : ''}`}
+                                                            >
+                                                                {!rawStatus && (
+                                                                    <option value="" disabled className="bg-white text-gray-500">
+                                                                        Select Status
+                                                                    </option>
+                                                                )}
+                                                                {rawStatus && !isStandard && (
+                                                                    <option value={rawStatus} disabled className="bg-white text-gray-700">
+                                                                        {rawStatus.toUpperCase()}
+                                                                    </option>
+                                                                )}
+                                                                {standardOptions.map((opt) => (
+                                                                    <option key={opt.value} value={opt.value} className="bg-white text-gray-900 font-semibold">
+                                                                        {opt.label}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                        {rawStatus === 'permitted' && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={openPermitStatusModal}
+                                                                className="text-[9px] text-amber-200 hover:text-white underline font-medium cursor-pointer"
+                                                                title={student.permit_remarks && student.permit_remarks !== 'null' ? `Remarks: ${student.permit_remarks}` : 'Edit permit ending date & remarks'}
+                                                            >
+                                                                {student.permit_ending_date && student.permit_ending_date !== 'null'
+                                                                    ? `Permit until ${String(student.permit_ending_date).slice(0, 10)} (Edit)`
+                                                                    : 'Set Permit Date & Remarks'}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
                                         </div>
                                     </div>
                                 </div>
@@ -3549,6 +3696,74 @@ const FeeCollection = () => {
                                     </button>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* SDMS Permit Fee Status Modal */}
+                {showPermitModal && (
+                    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[90] flex items-center justify-center p-4 animate-fadeIn">
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-gray-100 overflow-hidden">
+                            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-amber-50/70">
+                                <div>
+                                    <h3 className="text-sm font-bold text-gray-900">Set Permitted Fee Status (SDMS)</h3>
+                                    <p className="text-xs text-gray-500 mt-0.5">
+                                        {student?.student_name} ({student?.admission_number})
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPermitModal(false)}
+                                    disabled={isUpdatingFeeStatus}
+                                    className="text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+                                >
+                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                                </button>
+                            </div>
+                            <form onSubmit={handleConfirmPermitStatus} className="p-5 space-y-4">
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                                        Permit Ending Date <span className="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="date"
+                                        required
+                                        value={permitEndingDateInput}
+                                        onChange={(e) => setPermitEndingDateInput(e.target.value)}
+                                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                                        Permit Remarks <span className="text-red-500">*</span>
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        required
+                                        placeholder="Enter reason or permission remarks..."
+                                        value={permitRemarksInput}
+                                        onChange={(e) => setPermitRemarksInput(e.target.value)}
+                                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none resize-none"
+                                    />
+                                </div>
+                                <div className="flex gap-3 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPermitModal(false)}
+                                        disabled={isUpdatingFeeStatus}
+                                        className="flex-1 py-2 rounded-xl border border-gray-200 text-gray-700 font-semibold text-sm hover:bg-gray-50 transition disabled:opacity-50"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={isUpdatingFeeStatus}
+                                        className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm shadow transition disabled:opacity-60"
+                                    >
+                                        {isUpdatingFeeStatus ? 'Saving...' : 'Confirm Permitted'}
+                                    </button>
+                                </div>
+                            </form>
                         </div>
                     </div>
                 )}
