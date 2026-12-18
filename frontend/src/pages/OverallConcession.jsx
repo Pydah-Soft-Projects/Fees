@@ -225,8 +225,13 @@ const OverallConcession = () => {
     const [bulkInitialRemarks, setBulkInitialRemarks] = useState({});
     const [bulkConfirmPayload, setBulkConfirmPayload] = useState(null);
     const [bulkEditStudents, setBulkEditStudents] = useState([]);
+    const [bulkApprovedCells, setBulkApprovedCells] = useState(() => new Set());
     const [bulkQuotaFilter, setBulkQuotaFilter] = useState(''); // stud_type filter for bulk load
     const [quotaOptions,   setQuotaOptions]   = useState([]); // distinct quota codes from student_quotas table
+
+    // ── selected student requests (Add/Manage tab) ────────────────────────
+    const [studentRequests, setStudentRequests] = useState([]);
+    const [studentRequestsLoading, setStudentRequestsLoading] = useState(false);
 
     const [successMessage,   setSuccessMessage]   = useState('');
     const [errorMessage,     setErrorMessage]     = useState('');
@@ -1511,13 +1516,19 @@ const OverallConcession = () => {
         if (!req) return;
         setModalStructuresLoading(true);
         try {
+            const bulkQuotas = req.requestType === 'BULK'
+                ? [...new Set((req.students || []).map(st => String(st.studentQuota || st.category || '').trim()).filter(Boolean))]
+                : [];
+            const categoryParam = req.requestType === 'BULK'
+                ? (bulkQuotas.length === 1 ? bulkQuotas[0] : (req.category && req.category !== 'Regular' ? req.category : undefined))
+                : (req.studentQuota || undefined);
             const res = await api.get('/fee-structures', {
                 params: {
                     college: req.college || undefined,
                     course: req.course || undefined,
                     branch: req.branch || undefined,
                     batch: req.batch || undefined,
-                    category: req.studentQuota || undefined
+                    category: categoryParam
                 }
             });
             setModalStructures(Array.isArray(res.data) ? res.data : []);
@@ -1662,11 +1673,7 @@ const OverallConcession = () => {
         setRefSearchResults([]);
         setRefDropdownOpen(false);
         setIsEditingReference(false);
-        if (req?.requestType !== 'BULK') {
-            fetchModalFeeStructures(req);
-        } else {
-            setModalStructures([]);
-        }
+        fetchModalFeeStructures(req);
     };
 
     const startEditingReference = () => {
@@ -1974,7 +1981,7 @@ const OverallConcession = () => {
             alert('Please select all filters or enter a search query.');
             return;
         }
-        setLoading(true); setHasSearched(true); setSelectedStudent(null);
+        setLoading(true); setHasSearched(true); setSelectedStudent(null); setStudentRequests([]);
         try {
             const courseId = filters.college && filters.course
                 ? metadata[filters.college]?.[filters.course]?.course_id
@@ -1998,8 +2005,8 @@ const OverallConcession = () => {
 
     // ── bulk load helpers ────────────────────────────────────────────────
     const handleBulkLoad = async () => {
-        if (!filters.college || !filters.course || !filters.branch || !filters.batch) {
-            setBulkError('Please select all filters (College, Course, Branch, Batch).');
+        if (!filters.college || !filters.course || !filters.branch || !filters.batch || !bulkQuotaFilter) {
+            setBulkError('Please select all filters (College, Course, Branch, Batch, Quota).');
             return;
         }
         if (bulkSelectedHeads.length === 0) {
@@ -2033,6 +2040,7 @@ const OverallConcession = () => {
             const amounts = {};
             const types = {};
             const remarks = {};
+            const approvedSet = new Set();
             const selectedIds = new Set(bulkSelectedHeads);
             loadedStudents.forEach(s => {
                 (s.revisedFees || []).forEach(rf => {
@@ -2040,6 +2048,7 @@ const OverallConcession = () => {
                         const key = `${s.admission_number}_${rf.studentYear}_${rf.feeHeadId}`;
                         amounts[key] = String(rf.amount ?? rf.revisedAmount ?? '');
                         types[`${s.admission_number}_${rf.feeHeadId}`] = rf.concessionType || 'REVISED';
+                        approvedSet.add(key);
                         if (rf.remarks) {
                             remarks[`${s.admission_number}_${rf.studentYear}`] = rf.remarks;
                         }
@@ -2052,6 +2061,7 @@ const OverallConcession = () => {
             setBulkInitialAmounts({ ...amounts });
             setBulkInitialTypes({ ...types });
             setBulkInitialRemarks({ ...remarks });
+            setBulkApprovedCells(approvedSet);
             setBulkLoaded(true);
         } catch { setBulkError('Failed to load students.'); }
         finally { setLoading(false); }
@@ -2062,23 +2072,27 @@ const OverallConcession = () => {
             const next = { ...prev };
             const mode = bulkApplyMode[fhId] || 'single';
             const numYears = courseYears[filters.course] || 4;
+            const setIfEditable = (targetAdm, targetYr) => {
+                const k = `${targetAdm}_${targetYr}_${fhId}`;
+                if (!bulkApprovedCells.has(k)) next[k] = value;
+            };
 
             if (mode === 'year') {
                 bulkStudents.forEach(s => {
-                    next[`${s.admission_number}_${yr}_${fhId}`] = value;
+                    setIfEditable(s.admission_number, yr);
                 });
             } else if (mode === 'all') {
                 bulkStudents.forEach(s => {
                     for (let y = 1; y <= numYears; y++) {
-                        next[`${s.admission_number}_${y}_${fhId}`] = value;
+                        setIfEditable(s.admission_number, y);
                     }
                 });
             } else if (mode === 'student') {
                 for (let y = 1; y <= numYears; y++) {
-                    next[`${admNo}_${y}_${fhId}`] = value;
+                    setIfEditable(admNo, y);
                 }
             } else {
-                next[`${admNo}_${yr}_${fhId}`] = value;
+                setIfEditable(admNo, yr);
             }
             return next;
         });
@@ -2196,13 +2210,65 @@ const OverallConcession = () => {
         } finally { setBulkSaving(false); }
     };
 
+    const fetchStudentRequests = useCallback(async (admissionNumber) => {
+        if (!admissionNumber) {
+            setStudentRequests([]);
+            return;
+        }
+        setStudentRequestsLoading(true);
+        try {
+            const res = await api.get('/overall-concessions/requests', {
+                params: { admissionNumber }
+            });
+            setStudentRequests(Array.isArray(res.data) ? res.data : []);
+        } catch (err) {
+            console.error('Error fetching student requests', err);
+            setStudentRequests([]);
+        } finally {
+            setStudentRequestsLoading(false);
+        }
+    }, []);
+
     // ── select a student ─────────────────────────────────────────────────
     const handleSelectStudent = (student) => {
         markFormClean();
         setSelectedStudent(student);
         setSuccessMessage(''); setErrorMessage(''); setSelectedNewHead('');
         applyStudentConcessionsToForm(student);
+        fetchStudentRequests(student?.admission_number);
     };
+
+    const { approvedEntryKeys, approvedHeadIds } = useMemo(() => {
+        const entryKeys = new Set();
+        const headIds = new Set();
+        if (!selectedStudent) return { approvedEntryKeys: entryKeys, approvedHeadIds: headIds };
+
+        (selectedStudent.revisedFees || []).forEach(rf => {
+            const fhId = resolveRevisedFeeHeadId(rf);
+            const yr = Number(rf.studentYear);
+            if (fhId && yr) {
+                entryKeys.add(buildDraftKey(fhId, yr));
+                headIds.add(normalizeFeeHeadId(fhId));
+            }
+        });
+
+        (studentRequests || []).forEach(req => {
+            if (req.status !== 'APPROVED') return;
+            const entries = req.requestType === 'BULK'
+                ? ((req.students || []).find(st => String(st.admissionNumber).trim() === String(selectedStudent.admission_number).trim())?.concessions || [])
+                : (req.concessions || []);
+            entries.forEach(c => {
+                const fhId = resolveRevisedFeeHeadId(c);
+                const yr = Number(c.studentYear);
+                if (fhId && yr) {
+                    entryKeys.add(buildDraftKey(fhId, yr));
+                    headIds.add(normalizeFeeHeadId(fhId));
+                }
+            });
+        });
+
+        return { approvedEntryKeys: entryKeys, approvedHeadIds: headIds };
+    }, [selectedStudent, studentRequests, resolveRevisedFeeHeadId]);
 
     // ── form interactions ────────────────────────────────────────────────
     const handleAddEditHead = () => {
@@ -2282,6 +2348,7 @@ const OverallConcession = () => {
                 setPendingAdmSet(prev => new Set([...prev, selectedStudent.admission_number]));
             }
             markFormClean();
+            fetchStudentRequests(selectedStudent.admission_number);
             setTimeout(() => setSuccessMessage(''), 4000);
         } catch (err) {
             setErrorMessage(err.response?.data?.message || 'Failed to submit request.');
@@ -2685,33 +2752,49 @@ const OverallConcession = () => {
                                                                         const headCode = matchingFee ? matchingFee.feeHeadCode : '';
                                                                         const headName = getFeeHeadName(fhId, headCode);
                                                                         const rowType  = getRowConcessionType(fhId);
+                                                                        const isHeadApproved = approvedHeadIds.has(normalizeFeeHeadId(fhId));
                                                                         return (
                                                                             <tr key={fhId} className="hover:bg-slate-50/20">
-                                                                                <td className="px-3 py-3 font-bold text-slate-900 whitespace-nowrap">{headName}</td>
+                                                                                <td className="px-3 py-3 font-bold text-slate-900 whitespace-nowrap">
+                                                                                    {headName}
+                                                                                    {isHeadApproved && (
+                                                                                        <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold uppercase align-middle">
+                                                                                            Approved
+                                                                                        </span>
+                                                                                    )}
+                                                                                </td>
                                                                                 <td className="px-2 py-3">
                                                                                     <div className="flex justify-center">
                                                                                         <select value={rowType} onChange={e => handleConcessionTypeChange(fhId, e.target.value)}
-                                                                                            className="w-[112px] border border-slate-300 rounded-lg p-1.5 bg-slate-50 text-xs font-semibold">
+                                                                                            disabled={isHeadApproved}
+                                                                                            title={isHeadApproved ? 'Approved fee component type cannot be changed' : ''}
+                                                                                            className={`w-[112px] border rounded-lg p-1.5 text-xs font-semibold ${isHeadApproved ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'bg-slate-50 border-slate-300'}`}>
                                                                                             <option value="REVISED">Revised Fee</option>
                                                                                             <option value="CONCESSION">Concession</option>
                                                                                         </select>
                                                                                     </div>
                                                                                 </td>
-                                                                                {yearsArray.map(yr => (
-                                                                                    <td key={yr} className="px-2 py-3 text-center">
-                                                                                        <div className="relative w-full max-w-[120px] mx-auto">
-                                                                                            <span className="absolute left-2.5 top-2 text-slate-400 font-medium">₹</span>
-                                                                                            <input type="number" placeholder={rowType === 'CONCESSION' ? 'Deduction' : 'Revised fee'}
-                                                                                                value={draftAmounts[buildDraftKey(fhId, yr)] || ''}
-                                                                                                onChange={e => handleAmountChange(fhId, yr, e.target.value)}
-                                                                                                onWheel={e => e.target.blur()}
-                                                                                                className="w-full border border-slate-300 pl-6 pr-2 py-1.5 rounded-lg text-slate-800 focus:ring-1 focus:ring-blue-500 text-xs font-semibold" />
-                                                                                        </div>
-                                                                                    </td>
-                                                                                ))}
+                                                                                {yearsArray.map(yr => {
+                                                                                    const isCellApproved = approvedEntryKeys.has(buildDraftKey(fhId, yr));
+                                                                                    return (
+                                                                                        <td key={yr} className="px-2 py-3 text-center">
+                                                                                            <div className="relative w-full max-w-[120px] mx-auto">
+                                                                                                <span className="absolute left-2.5 top-2 text-slate-400 font-medium">₹</span>
+                                                                                                <input type="number" placeholder={rowType === 'CONCESSION' ? 'Deduction' : 'Revised fee'}
+                                                                                                    value={draftAmounts[buildDraftKey(fhId, yr)] || ''}
+                                                                                                    onChange={e => handleAmountChange(fhId, yr, e.target.value)}
+                                                                                                    onWheel={e => e.target.blur()}
+                                                                                                    disabled={isCellApproved}
+                                                                                                    title={isCellApproved ? 'Approved amount cannot be edited' : ''}
+                                                                                                    className={`w-full border pl-6 pr-2 py-1.5 rounded-lg text-xs font-semibold ${isCellApproved ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'border-slate-300 text-slate-800 focus:ring-1 focus:ring-blue-500'}`} />
+                                                                                            </div>
+                                                                                        </td>
+                                                                                    );
+                                                                                })}
                                                                                 <td className="px-2 py-3 text-center">
-                                                                                    <button type="button" onClick={() => handleRemoveEditHead(fhId)} disabled={isSaving}
-                                                                                        className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg transition disabled:opacity-40" title="Remove component">
+                                                                                    <button type="button" onClick={() => handleRemoveEditHead(fhId)} disabled={isSaving || isHeadApproved}
+                                                                                        className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                                                                        title={isHeadApproved ? 'Approved component cannot be removed' : 'Remove component'}>
                                                                                         <Trash2 size={14} />
                                                                                     </button>
                                                                                 </td>
@@ -2759,6 +2842,136 @@ const OverallConcession = () => {
                                                         <Send size={14} />
                                                         {isSaving ? 'Submitting...' : 'Submit for Approval'}
                                                     </button>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* Existing Revised / Concession Requests for Selected Student */}
+                                        <div className="border-t border-slate-100 pt-5 space-y-3">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                                    <Clock size={15} className="text-blue-600" />
+                                                    Student&apos;s Concession / Revised Fee Requests
+                                                    {studentRequests.length > 0 && (
+                                                        <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                                            {studentRequests.length}
+                                                        </span>
+                                                    )}
+                                                </h3>
+                                            </div>
+
+                                            {studentRequestsLoading ? (
+                                                <div className="p-4 border border-slate-200 rounded-xl bg-slate-50 text-xs text-slate-500 italic">
+                                                    Loading student&apos;s concession requests...
+                                                </div>
+                                            ) : studentRequests.length === 0 ? (
+                                                <div className="p-3 border border-slate-200 rounded-xl bg-slate-50/60 text-xs text-slate-500 italic">
+                                                    No concession or revised fee requests found for this student.
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    {studentRequests.map(req => {
+                                                        const entries = req.requestType === 'BULK'
+                                                            ? ((req.students || []).find(st => String(st.admissionNumber).trim() === String(selectedStudent.admission_number).trim())?.concessions || [])
+                                                            : (req.concessions || []);
+                                                        const reqYears = [...new Set(entries.map(c => Number(c.studentYear)).filter(Boolean))].sort((a, b) => a - b);
+                                                        const byHead = {};
+                                                        entries.forEach(c => {
+                                                            const resolved = resolveFeeHeadDisplay(c);
+                                                            const key = resolved.code || resolved.feeHeadId || 'unknown';
+                                                            if (!byHead[key]) {
+                                                                byHead[key] = {
+                                                                    name: resolved.name,
+                                                                    code: resolved.code,
+                                                                    concessionType: normalizeConcessionType(c.concessionType),
+                                                                    years: {},
+                                                                    yearRemarks: {}
+                                                                };
+                                                            }
+                                                            const yr = Number(c.studentYear);
+                                                            if (yr) {
+                                                                byHead[key].years[yr] = c.amount ?? c.revisedAmount ?? 0;
+                                                                if (c.remarks) byHead[key].yearRemarks[yr] = c.remarks;
+                                                            }
+                                                        });
+                                                        return (
+                                                            <div key={req._id} className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/40">
+                                                                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <StatusBadge status={req.status} />
+                                                                        {req.requestType === 'BULK' && (
+                                                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">Bulk</span>
+                                                                        )}
+                                                                        <span className="text-[11px] text-slate-600">
+                                                                            Requested by <b className="text-slate-800">{req.requestedByName || req.requestedBy}</b>
+                                                                            {req.createdAt ? ` on ${new Date(req.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}` : ''}
+                                                                        </span>
+                                                                    </div>
+                                                                    {(req.approvedByName || req.approvedBy) && (req.status === 'APPROVED' || req.status === 'REJECTED') && (
+                                                                        <span className="text-[11px] text-slate-500">
+                                                                            {req.status === 'APPROVED' ? 'Approved' : 'Rejected'} by <b className="text-slate-700">{req.approvedByName || req.approvedBy}</b>
+                                                                            {req.concessionGivenBy ? ` (Given by: ${req.concessionGivenBy})` : ''}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {req.remarks && (
+                                                                    <div className="px-4 py-1.5 text-[11px] text-slate-600 bg-white border-b border-slate-100">
+                                                                        <span className="font-bold text-slate-700">Remarks:</span> {req.remarks}
+                                                                    </div>
+                                                                )}
+                                                                {req.status === 'REJECTED' && req.rejectionReason && (
+                                                                    <div className="px-4 py-1.5 text-[11px] text-rose-700 bg-rose-50/70 border-b border-rose-100">
+                                                                        <span className="font-bold">Rejection Reason:</span> {req.rejectionReason}
+                                                                    </div>
+                                                                )}
+                                                                {Object.keys(byHead).length > 0 && (
+                                                                    <div className="overflow-x-auto bg-white">
+                                                                        <table className="w-full text-xs">
+                                                                            <thead>
+                                                                                <tr className="bg-slate-50/70 text-slate-500 text-[10px] uppercase border-b border-slate-100">
+                                                                                    <th className="px-3 py-2 text-left">Fee Component</th>
+                                                                                    <th className="px-3 py-2 text-center">Type</th>
+                                                                                    {reqYears.map(yr => (
+                                                                                        <th key={yr} className="px-3 py-2 text-right">{getYearSuffix(yr)} Yr (₹)</th>
+                                                                                    ))}
+                                                                                </tr>
+                                                                            </thead>
+                                                                            <tbody className="divide-y divide-slate-100">
+                                                                                {Object.entries(byHead).map(([key, row]) => (
+                                                                                    <tr key={`${req._id}_${key}`}>
+                                                                                        <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                                                                                            {row.name}{row.code ? ` (${row.code})` : ''}
+                                                                                        </td>
+                                                                                        <td className="px-3 py-2 text-center">
+                                                                                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${row.concessionType === 'CONCESSION' ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}>
+                                                                                                {row.concessionType}
+                                                                                            </span>
+                                                                                        </td>
+                                                                                        {reqYears.map(yr => (
+                                                                                            <td key={yr} className="px-3 py-2 text-right font-bold text-slate-900">
+                                                                                                {row.years[yr] !== undefined ? (
+                                                                                                    <div>
+                                                                                                        <div>₹{Number(row.years[yr]).toLocaleString('en-IN')}</div>
+                                                                                                        {row.yearRemarks[yr] && (
+                                                                                                            <div className="text-[10px] font-normal text-amber-700 italic mt-0.5">
+                                                                                                                "{row.yearRemarks[yr]}"
+                                                                                                            </div>
+                                                                                                        )}
+                                                                                                    </div>
+                                                                                                ) : (
+                                                                                                    <span className="text-slate-300 font-normal">—</span>
+                                                                                                )}
+                                                                                            </td>
+                                                                                        ))}
+                                                                                    </tr>
+                                                                                ))}
+                                                                            </tbody>
+                                                                        </table>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
                                                 </div>
                                             )}
                                         </div>
@@ -3688,6 +3901,58 @@ const OverallConcession = () => {
                             {selectedRequest && selectedRequest.requestType === 'BULK' && (() => {
                                 const req = selectedRequest;
                                 const bulkStudentsList = isEditingRequest ? bulkEditStudents : (req.students || []);
+                                const bulkQuotas = [...new Set(
+                                    bulkStudentsList.map(st => String(st.studentQuota || st.category || '').trim().toUpperCase()).filter(Boolean)
+                                )];
+                                const relevantStructures = bulkQuotas.length > 0
+                                    ? modalStructures.filter(s => bulkQuotas.includes(String(s.category || '').trim().toUpperCase()))
+                                    : modalStructures;
+                                const structureList = relevantStructures.length > 0 ? relevantStructures : modalStructures;
+                                const bulkStructureYears = [...new Set(structureList.map(s => Number(s.studentYear)).filter(Boolean))].sort((a, b) => a - b);
+                                const getYrSfx = yr => yr === 1 ? '1st' : yr === 2 ? '2nd' : yr === 3 ? '3rd' : `${yr}th`;
+
+                                const bulkStructuresByQuota = {};
+                                structureList.forEach(s => {
+                                    const qKey = String(s.category || 'Standard').trim().toUpperCase() || 'STANDARD';
+                                    if (!bulkStructuresByQuota[qKey]) bulkStructuresByQuota[qKey] = {};
+                                    const rawFhId = s.feeHead?._id?.toString?.() || s.feeHead?.toString?.() || String(s.feeHead || '');
+                                    const normId = normalizeFeeHeadId(rawFhId);
+                                    const fhObj = feeHeads.find(h => normalizeFeeHeadId(h._id) === normId);
+                                    const code = String(s.feeHead?.code || fhObj?.code || '').trim().toUpperCase();
+                                    const key = code || normId;
+                                    if (!key) return;
+                                    if (!bulkStructuresByQuota[qKey][key]) {
+                                        bulkStructuresByQuota[qKey][key] = {
+                                            feeHeadId: normId,
+                                            name: s.feeHead?.name || fhObj?.name || code || 'Fee Component',
+                                            code: s.feeHead?.code || fhObj?.code || code || '',
+                                            years: {}
+                                        };
+                                    }
+                                    bulkStructuresByQuota[qKey][key].years[Number(s.studentYear)] = Number(s.amount) || 0;
+                                });
+
+                                const bulkStructureAmountFor = (studentQuota, entry) => {
+                                    const yr = Number(entry?.studentYear);
+                                    if (!yr) return undefined;
+                                    const qKey = String(studentQuota || '').trim().toUpperCase();
+                                    const quotaMap = (qKey && bulkStructuresByQuota[qKey])
+                                        ? bulkStructuresByQuota[qKey]
+                                        : Object.values(bulkStructuresByQuota)[0];
+                                    if (!quotaMap) return undefined;
+                                    const normId = normalizeFeeHeadId(entry?.feeHeadId);
+                                    const code = String(entry?.feeHeadCode || '').trim().toUpperCase();
+                                    if (code && quotaMap[code]?.years?.[yr] !== undefined) return quotaMap[code].years[yr];
+                                    if (normId && quotaMap[normId]?.years?.[yr] !== undefined) return quotaMap[normId].years[yr];
+                                    const fh = feeHeads.find(h => normalizeFeeHeadId(h._id) === normId);
+                                    const catalogCode = String(fh?.code || '').trim().toUpperCase();
+                                    if (catalogCode && quotaMap[catalogCode]?.years?.[yr] !== undefined) return quotaMap[catalogCode].years[yr];
+                                    for (const sData of Object.values(quotaMap)) {
+                                        if (sData.feeHeadId === normId && sData.years?.[yr] !== undefined) return sData.years[yr];
+                                    }
+                                    return undefined;
+                                };
+
                                 return (
                                     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
                                         <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -3713,6 +3978,20 @@ const OverallConcession = () => {
                                                 </button>
                                             </div>
 
+                                            {/* Tabs */}
+                                            <div className="px-6 pt-3 pb-2 shrink-0 border-b border-slate-100 flex items-center justify-between gap-3">
+                                                <div className="flex gap-1 bg-slate-100 p-1 rounded-xl w-fit">
+                                                    <button type="button" onClick={() => setModalTab('request')}
+                                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${modalTab === 'request' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}>
+                                                        Requested Concessions
+                                                    </button>
+                                                    <button type="button" onClick={() => setModalTab('structure')} disabled={isEditingRequest}
+                                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-40 ${modalTab === 'structure' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}>
+                                                        Actual Fee Structure
+                                                    </button>
+                                                </div>
+                                            </div>
+
                                             <div className="flex-1 overflow-y-auto p-6 space-y-4">
                                                 {req.remarks && (
                                                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
@@ -3725,6 +4004,62 @@ const OverallConcession = () => {
                                                     </div>
                                                 )}
 
+                                                {modalTab === 'structure' && !isEditingRequest ? (
+                                                    <div className="space-y-4">
+                                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                                            Actual Fee Structure
+                                                            {bulkQuotas.length > 0 ? ` · Quota ${bulkQuotas.join(', ')}` : ''}
+                                                            {req.batch ? ` · Batch ${req.batch}` : ''}
+                                                        </p>
+                                                        {modalStructuresLoading ? (
+                                                            <div className="border border-slate-200 rounded-xl p-10 text-center text-slate-400 italic text-xs">
+                                                                Loading fee structure...
+                                                            </div>
+                                                        ) : Object.keys(bulkStructuresByQuota).length === 0 ? (
+                                                            <div className="border border-slate-200 rounded-xl p-10 text-center text-slate-400 text-xs">
+                                                                No fee structure found for this college / course / branch / batch / quota.
+                                                            </div>
+                                                        ) : (
+                                                            Object.entries(bulkStructuresByQuota).map(([quotaLabel, quotaStructMap]) => (
+                                                                <div key={quotaLabel} className="space-y-2">
+                                                                    {Object.keys(bulkStructuresByQuota).length > 1 && (
+                                                                        <div className="text-xs font-bold text-purple-800 bg-purple-50 border border-purple-100 px-3 py-1.5 rounded-lg inline-block">
+                                                                            Quota: {quotaLabel}
+                                                                        </div>
+                                                                    )}
+                                                                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                                                        <table className="w-full text-xs border-collapse">
+                                                                            <thead>
+                                                                                <tr className="bg-slate-50 text-slate-500 text-[10px] uppercase">
+                                                                                    <th className="px-3 py-2 text-left">Fee Component</th>
+                                                                                    <th className="px-3 py-2 text-left">Code</th>
+                                                                                    {bulkStructureYears.map(yr => (
+                                                                                        <th key={yr} className="px-3 py-2 text-right">{getYrSfx(yr)} Yr (₹)</th>
+                                                                                    ))}
+                                                                                </tr>
+                                                                            </thead>
+                                                                            <tbody className="divide-y divide-slate-100">
+                                                                                {Object.entries(quotaStructMap).map(([fhId, row]) => (
+                                                                                    <tr key={fhId} className="bg-white">
+                                                                                        <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">{row.name}</td>
+                                                                                        <td className="px-3 py-2 text-slate-500 font-mono text-[10px]">{row.code || '—'}</td>
+                                                                                        {bulkStructureYears.map(yr => (
+                                                                                            <td key={yr} className="px-3 py-2 text-right font-bold text-slate-900">
+                                                                                                {row.years[yr] !== undefined
+                                                                                                    ? `₹${Number(row.years[yr]).toLocaleString('en-IN')}`
+                                                                                                    : <span className="text-slate-300 font-normal">—</span>}
+                                                                                            </td>
+                                                                                        ))}
+                                                                                    </tr>
+                                                                                ))}
+                                                                            </tbody>
+                                                                        </table>
+                                                                    </div>
+                                                                </div>
+                                                            ))
+                                                        )}
+                                                    </div>
+                                                ) : (
                                                 <div className="border border-slate-200 rounded-xl overflow-hidden">
                                                     <div className="overflow-x-auto">
                                                         <table className="w-full text-xs">
@@ -3743,7 +4078,30 @@ const OverallConcession = () => {
                                                             </thead>
                                                             <tbody className="divide-y divide-slate-100">
                                                                 {bulkStudentsList.map((st, sIdx) => (
-                                                                    (st.concessions || []).map((c, cIdx) => (
+                                                                    (st.concessions || []).map((c, cIdx) => {
+                                                                        const structAmt = !isEditingRequest
+                                                                            ? bulkStructureAmountFor(st.studentQuota || st.category, c)
+                                                                            : undefined;
+                                                                        const hasStruct = structAmt !== undefined;
+                                                                        const val = Number(c.amount || 0);
+                                                                        const isRevised = (c.concessionType || 'REVISED') === 'REVISED';
+                                                                        let diffBadge = null;
+                                                                        let structCls = 'text-slate-400';
+                                                                        if (hasStruct) {
+                                                                            if (isRevised) {
+                                                                                if (val > Number(structAmt)) {
+                                                                                    structCls = 'text-rose-500 font-semibold';
+                                                                                    diffBadge = `Exceeds (+₹${(val - Number(structAmt)).toLocaleString('en-IN')})`;
+                                                                                } else if (val < Number(structAmt)) {
+                                                                                    structCls = 'text-emerald-600 font-medium';
+                                                                                    diffBadge = `Discount (-₹${(Number(structAmt) - val).toLocaleString('en-IN')})`;
+                                                                                }
+                                                                            } else if (val > 0) {
+                                                                                structCls = 'text-emerald-600 font-medium';
+                                                                                diffBadge = `Net ₹${(Number(structAmt) - val).toLocaleString('en-IN')}`;
+                                                                            }
+                                                                        }
+                                                                        return (
                                                                         <tr key={`${st.admissionNumber}_${sIdx}_${cIdx}`} className="hover:bg-slate-50/70">
                                                                             {cIdx === 0 && (
                                                                                 <>
@@ -3788,7 +4146,15 @@ const OverallConcession = () => {
                                                                                         className="w-24 px-2 py-1 text-xs text-right border border-slate-300 rounded bg-white"
                                                                                     />
                                                                                 ) : (
-                                                                                    `₹${Number(c.amount || 0).toLocaleString('en-IN')}`
+                                                                                    <div>
+                                                                                        <div>₹{val.toLocaleString('en-IN')}</div>
+                                                                                        {hasStruct && (
+                                                                                            <div className={`text-[9px] mt-0.5 font-normal ${structCls}`}>
+                                                                                                Structure ₹{Number(structAmt).toLocaleString('en-IN')}
+                                                                                                {diffBadge && <span className="block text-[8px] opacity-90">{diffBadge}</span>}
+                                                                                            </div>
+                                                                                        )}
+                                                                                    </div>
                                                                                 )}
                                                                             </td>
                                                                             <td className="px-3 py-2 text-slate-500">
@@ -3817,12 +4183,14 @@ const OverallConcession = () => {
                                                                                 </td>
                                                                             )}
                                                                         </tr>
-                                                                    ))
+                                                                        );
+                                                                    })
                                                                 ))}
                                                             </tbody>
                                                         </table>
                                                     </div>
                                                 </div>
+                                                )}
 
                                                 {modalMode === 'reject' && (
                                                     <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-xl space-y-2">
@@ -4941,11 +5309,8 @@ const OverallConcession = () => {
                                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Quota</label>
                                         <select className="bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
                                             value={bulkQuotaFilter} onChange={e => setBulkQuotaFilter(e.target.value)}>
-                                            <option value="">All Quotas</option>
-                                            {(bulkLoaded
-                                                ? [...new Set(bulkStudents.map(s => s.stud_type).filter(Boolean))].sort()
-                                                : quotaOptions
-                                            ).map(q => <option key={q} value={q}>{q}</option>)}
+                                            <option value="">Select Quota</option>
+                                            {quotaOptions.map(q => <option key={q} value={q}>{q}</option>)}
                                         </select>
                                     </div>
                                     {/* Fee head picker */}
@@ -5000,7 +5365,7 @@ const OverallConcession = () => {
                                 {/* Load button */}
                                 <div className="flex items-center gap-3">
                                     <button onClick={handleBulkLoad}
-                                        disabled={loading || !filters.college || !filters.course || !filters.branch || !filters.batch || bulkSelectedHeads.length === 0}
+                                        disabled={loading || !filters.college || !filters.course || !filters.branch || !filters.batch || !bulkQuotaFilter || bulkSelectedHeads.length === 0}
                                         className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2">
                                         {loading ? <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> Loading...</> : <><Search size={14} /> Load Students</>}
                                     </button>
@@ -5174,14 +5539,19 @@ const OverallConcession = () => {
                                                                     {selectedFeeHeadObjs.map(fh => {
                                                                         const cellKey = `${s.admission_number}_${yr}_${fh._id}`;
                                                                         const typeKey = `${s.admission_number}_${fh._id}`;
-                                                                        const isAmtEdited = String(bulkAmounts[cellKey] ?? '').trim() !== String(bulkInitialAmounts[cellKey] ?? '').trim()
-                                                                            || (bulkInitialAmounts[cellKey] !== undefined && (bulkConcTypes[typeKey] || 'REVISED') !== (bulkInitialTypes[typeKey] || 'REVISED'));
+                                                                        const isApprovedCell = bulkApprovedCells.has(cellKey);
+                                                                        const isAmtEdited = !isApprovedCell && (
+                                                                            String(bulkAmounts[cellKey] ?? '').trim() !== String(bulkInitialAmounts[cellKey] ?? '').trim()
+                                                                            || (bulkInitialAmounts[cellKey] !== undefined && (bulkConcTypes[typeKey] || 'REVISED') !== (bulkInitialTypes[typeKey] || 'REVISED'))
+                                                                        );
                                                                         return (
                                                                             <td key={cellKey} className={`px-1 py-1 border border-slate-200 ${isAmtEdited ? 'bg-blue-50/40' : ''}`}>
                                                                                 <input
                                                                                     type="number"
                                                                                     min="0"
-                                                                                    className={`w-full px-2 py-1.5 text-xs text-right border rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none transition ${isAmtEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 font-bold text-blue-900' : 'border-slate-200'}`}
+                                                                                    disabled={isApprovedCell}
+                                                                                    title={isApprovedCell ? 'Approved amount cannot be edited' : ''}
+                                                                                    className={`w-full px-2 py-1.5 text-xs text-right border rounded outline-none transition ${isApprovedCell ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed font-semibold' : isAmtEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 font-bold text-blue-900 focus:ring-1 focus:ring-blue-400 focus:border-blue-400' : 'border-slate-200 focus:ring-1 focus:ring-blue-400 focus:border-blue-400'}`}
                                                                                     placeholder="—"
                                                                                     value={bulkAmounts[cellKey] ?? ''}
                                                                                     onChange={e => handleBulkAmountChange(s.admission_number, yr, fh._id, e.target.value)}

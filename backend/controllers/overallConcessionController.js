@@ -1208,6 +1208,16 @@ const submitConcessionRequest = async (req, res) => {
                     remarksOnly: true
                 });
             }
+
+            // Prevent modifying amounts or types of already-approved entries
+            for (const [key, inc] of incomingMap.entries()) {
+                const app = approvedMap.get(key);
+                if (app && (app.amount !== inc.amount || app.concessionType !== inc.concessionType)) {
+                    return res.status(400).json({
+                        message: 'Approved concession amount cannot be edited. Only new fee components or years can be requested.'
+                    });
+                }
+            }
         }
 
         // Find existing PENDING request for this student
