@@ -1,6 +1,7 @@
 const db = require('../config/sqlDb');
 const admissionsDb = require('../config/admissionsDb');
 const { connectTransportDB, getTransportConnection } = require('../config/dbTransport');
+const { connectHostelDB, getHostelConnection } = require('../config/dbHostel');
 const StudentFee = require('../models/StudentFee');
 const FeeHead = require('../models/FeeHead');
 const FeeStructure = require('../models/FeeStructure');
@@ -302,6 +303,211 @@ const getOverallConcessions = async (req, res) => {
                     });
                 }
             });
+        }
+
+        // 3c. Fetch hostel original fees for these students (if approved/active hostel requests or demands exist)
+        const hstHead = feeHeads.find(h =>
+            h.code && h.code.trim().toUpperCase() === 'HST01'
+        );
+        if (hstHead) {
+            const hstHeadId = hstHead._id.toString();
+            const hstHeadCode = hstHead.code || 'HST01';
+            const hstHeadName = hstHead.name || 'Hostel Fee';
+
+            const studentAdmNos = students.map(s => s.admission_number).filter(Boolean);
+            const studentAdmVariants = Array.from(new Set(
+                studentAdmNos.flatMap(a => {
+                    const t = String(a).trim();
+                    return [a, t, t.toUpperCase(), t.toLowerCase()];
+                }).filter(Boolean)
+            ));
+            const studentAdmKeyMap = new Map();
+            students.forEach(s => {
+                const key = String(s.admission_number || '').trim().toUpperCase();
+                studentAdmKeyMap.set(key, s);
+            });
+
+            const hostelFaresMap = {}; // admKey -> { [studentYear]: amount }
+
+            // A. Check StudentFee for existing hostel demands
+            try {
+                const sfList = await StudentFee.find({
+                    studentId: { $in: studentAdmNos },
+                    feeHead: hstHead._id
+                }).lean();
+
+                sfList.forEach(sf => {
+                    const key = String(sf.studentId || '').trim().toUpperCase();
+                    const yr = Number(sf.studentYear);
+                    const amt = Number(sf.amount) || 0;
+                    if (yr > 0 && amt > 0) {
+                        if (!hostelFaresMap[key]) hostelFaresMap[key] = {};
+                        hostelFaresMap[key][yr] = amt;
+                    }
+                });
+            } catch (sfErr) {
+                console.error('Error fetching StudentFee for hostel in getOverallConcessions:', sfErr.message);
+            }
+
+            // B. Check active/approved requests in dbHostel.hostelrequests + feestructures
+            try {
+                const hConn = getHostelConnection() || await connectHostelDB();
+                if (hConn && hConn.readyState === 1 && studentAdmVariants.length > 0) {
+                    const hrList = await hConn.db.collection('hostelrequests').find({
+                        admissionNumber: { $in: studentAdmVariants },
+                        status: { $regex: /^(active|approved)$/i }
+                    }).sort({ updatedAt: -1 }).toArray();
+
+                    if (hrList.length > 0) {
+                        const academicYears = [...new Set(hrList.map(r => String(r.academicYear || r.academic_year || '').trim()).filter(Boolean))];
+                        const hostelIds = [...new Set(hrList.map(r => r.hostelId).filter(Boolean))];
+                        const hostelStructures = (academicYears.length > 0 && hostelIds.length > 0)
+                            ? await hConn.db.collection('feestructures').find({
+                                academicYear: { $in: academicYears },
+                                hostelId: { $in: hostelIds },
+                                feeType: { $regex: /^hostel[ _-]?fee$/i },
+                                isActive: true
+                            }).toArray()
+                            : [];
+
+                        hrList.forEach(hr => {
+                            const key = String(hr.admissionNumber || '').trim().toUpperCase();
+                            const s = studentAdmKeyMap.get(key);
+                            if (!s) return;
+
+                            let yr = hr.sdmsYearOfStudy !== undefined && hr.sdmsYearOfStudy !== null
+                                ? Number(hr.sdmsYearOfStudy)
+                                : (hr.yearOfStudy !== undefined && hr.yearOfStudy !== null ? Number(hr.yearOfStudy) : null);
+
+                            const ay = String(hr.academicYear || hr.academic_year || '').trim();
+                            if (!yr || isNaN(yr) || yr <= 0) {
+                                const batchYear = parseInt(String(s.batch || '').split('-')[0], 10);
+                                const ayMatch = ay.match(/^(\d{4})/);
+                                if (!isNaN(batchYear) && ayMatch) {
+                                    const ayStart = parseInt(ayMatch[1], 10);
+                                    const diff = ayStart - batchYear + 1;
+                                    if (diff >= 1 && diff <= 10) yr = diff;
+                                }
+                            }
+                            if (!yr || isNaN(yr) || yr <= 0) {
+                                yr = Number(s.current_year) || 1;
+                            }
+
+                            const sCourse = String(s.course || '').trim().toLowerCase();
+                            const sBranch = String(s.branch || '').trim().toLowerCase();
+                            const hIdStr = String(hr.hostelId || '');
+                            const catIdStr = String(hr.hostelCategoryId || '');
+
+                            const candidates = hostelStructures.filter(fs =>
+                                String(fs.academicYear || '').trim() === ay &&
+                                String(fs.course || '').trim().toLowerCase() === sCourse &&
+                                Number(fs.year) === yr &&
+                                String(fs.hostelId || '') === hIdStr &&
+                                String(fs.categoryId || '') === catIdStr
+                            );
+                            const matchedStruct = candidates.find(fs => sBranch && String(fs.branch || '').trim().toLowerCase() === sBranch)
+                                || candidates.find(fs => !fs.branch);
+
+                            const legacyTotal = (Number(matchedStruct?.term1Fee) || 0) + (Number(matchedStruct?.term2Fee) || 0) + (Number(matchedStruct?.term3Fee) || 0);
+                            const fare = Number(matchedStruct?.amount ?? (legacyTotal > 0 ? legacyTotal : 0)) || 0;
+                            if (yr > 0 && fare > 0) {
+                                if (!hostelFaresMap[key]) hostelFaresMap[key] = {};
+                                if (!hostelFaresMap[key][yr]) {
+                                    hostelFaresMap[key][yr] = fare;
+                                }
+                            }
+                        });
+                    }
+                }
+            } catch (hErr) {
+                console.error('Error fetching dbHostel requests in getOverallConcessions:', hErr.message);
+            }
+
+            // Attach resolved hostel standard fees to each student's standardFeesMap
+            students.forEach(s => {
+                const adm = s.admission_number;
+                const key = String(adm || '').trim().toUpperCase();
+                const faresByYear = hostelFaresMap[key];
+                if (faresByYear) {
+                    if (!standardFeesMap[adm]) {
+                        standardFeesMap[adm] = [];
+                    }
+                    Object.entries(faresByYear).forEach(([yr, amt]) => {
+                        const yrNum = Number(yr);
+                        const exists = standardFeesMap[adm].some(
+                            sf => sf.feeHeadId === hstHeadId && Number(sf.studentYear) === yrNum
+                        );
+                        if (!exists && amt > 0) {
+                            standardFeesMap[adm].push({
+                                feeHeadId: hstHeadId,
+                                feeHeadCode: hstHeadCode,
+                                feeHeadName: hstHeadName,
+                                studentYear: yrNum,
+                                semester: null,
+                                amount: amt
+                            });
+                        }
+                    });
+                }
+            });
+        }
+
+        // 3d. Include any other active StudentFee demands added for each student
+        try {
+            const allStudentAdmNos = students.map(s => s.admission_number).filter(Boolean);
+            if (allStudentAdmNos.length > 0) {
+                const allDemands = await StudentFee.find({
+                    studentId: { $in: allStudentAdmNos },
+                    isActive: { $ne: false }
+                }).lean();
+
+                const feeHeadById = new Map();
+                feeHeads.forEach(fh => feeHeadById.set(String(fh._id), fh));
+
+                const admLookup = new Map();
+                students.forEach(s => {
+                    admLookup.set(String(s.admission_number || '').trim().toUpperCase(), s.admission_number);
+                });
+
+                const demandTotalsByAdm = {}; // adm -> { [`${fhId}_${yr}`]: { fhId, yr, amount } }
+                allDemands.forEach(sf => {
+                    const adm = admLookup.get(String(sf.studentId || '').trim().toUpperCase());
+                    const fhId = sf.feeHead ? String(sf.feeHead) : '';
+                    const yr = Number(sf.studentYear);
+                    const amt = Number(sf.amount) || 0;
+                    if (!adm || !fhId || !yr || amt <= 0) return;
+
+                    if (!demandTotalsByAdm[adm]) demandTotalsByAdm[adm] = {};
+                    const k = `${fhId}_${yr}`;
+                    if (!demandTotalsByAdm[adm][k]) {
+                        demandTotalsByAdm[adm][k] = { fhId, yr, amount: 0 };
+                    }
+                    demandTotalsByAdm[adm][k].amount += amt;
+                });
+
+                Object.entries(demandTotalsByAdm).forEach(([adm, entries]) => {
+                    if (!standardFeesMap[adm]) standardFeesMap[adm] = [];
+                    Object.values(entries).forEach(({ fhId, yr, amount }) => {
+                        const exists = standardFeesMap[adm].some(
+                            sf => sf.feeHeadId === fhId && Number(sf.studentYear) === yr
+                        );
+                        if (!exists && amount > 0) {
+                            const fhObj = feeHeadById.get(fhId);
+                            const code = fhObj?.code || codeMap[fhId] || '';
+                            standardFeesMap[adm].push({
+                                feeHeadId: fhId,
+                                feeHeadCode: code,
+                                feeHeadName: fhObj?.name || code || 'Fee Component',
+                                studentYear: yr,
+                                semester: null,
+                                amount
+                            });
+                        }
+                    });
+                });
+            }
+        } catch (demandErr) {
+            console.error('Error fetching StudentFee demands in getOverallConcessions:', demandErr.message);
         }
 
         // 4. Fetch merit status records for these students
