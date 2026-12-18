@@ -229,27 +229,76 @@ const Settings = () => {
                     </div>
                     <Toggle checked={settings.showCollegeHeader !== false} onChange={() => setSettings(s => ({ ...s, showCollegeHeader: !s.showCollegeHeader }))} />
                 </div>
-                <div className="border-t border-gray-100 pt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="border-t border-gray-100 pt-6 space-y-6">
                     <div>
-                        <h3 className="font-semibold text-gray-700 mb-2">Paper Size</h3>
-                        <div className="flex space-x-4">
-                            {['A4', 'A5'].map(v => (
-                                <label key={v} className="flex items-center space-x-2 cursor-pointer">
-                                    <input type="radio" name="paperSize" value={v} checked={(!settings.paperSize && v === 'A4') || settings.paperSize === v} onChange={() => setSettings(s => ({ ...s, paperSize: v }))} className="w-4 h-4 text-blue-600" />
-                                    <span className="text-sm font-medium text-gray-700">{v} Size</span>
+                        <h3 className="font-semibold text-gray-700 mb-2">Print Type</h3>
+                        <p className="text-xs text-gray-500 mb-3">Choose between standard sheet printing (A4/A5) or continuous roll thermal printing.</p>
+                        <div className="flex space-x-6">
+                            {[
+                                { value: 'NORMAL', label: 'Normal Print (A4 / A5)' },
+                                { value: 'THERMAL', label: 'Thermal Print (Receipt Roll)' }
+                            ].map(opt => (
+                                <label key={opt.value} className="flex items-center space-x-2 cursor-pointer">
+                                    <input
+                                        type="radio"
+                                        name="printType"
+                                        value={opt.value}
+                                        checked={(!settings.printType && opt.value === 'NORMAL') || settings.printType === opt.value}
+                                        onChange={() => setSettings(s => ({ ...s, printType: opt.value }))}
+                                        className="w-4 h-4 text-blue-600"
+                                    />
+                                    <span className="text-sm font-medium text-gray-700">{opt.label}</span>
                                 </label>
                             ))}
                         </div>
                     </div>
-                    <div>
-                        <h3 className="font-semibold text-gray-700 mb-2">Copies Per Page</h3>
-                        <div className="flex space-x-4">
-                            {[1, 2].map(v => (
-                                <label key={v} className="flex items-center space-x-2 cursor-pointer">
-                                    <input type="radio" name="copiesPerPage" value={v} checked={(!settings.copiesPerPage && v === 2) || settings.copiesPerPage === v} onChange={() => setSettings(s => ({ ...s, copiesPerPage: v }))} className="w-4 h-4 text-blue-600" />
-                                    <span className="text-sm font-medium text-gray-700">{v} {v === 1 ? 'Copy' : 'Copies'}</span>
-                                </label>
-                            ))}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {settings.printType === 'THERMAL' ? (
+                            <div>
+                                <h3 className="font-semibold text-gray-700 mb-2">Thermal Roll Width</h3>
+                                <div className="flex space-x-4">
+                                    {[
+                                        { value: '80mm', label: '80mm (Standard)' },
+                                        { value: '58mm', label: '58mm (Compact)' }
+                                    ].map(v => (
+                                        <label key={v.value} className="flex items-center space-x-2 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="thermalPaperWidth"
+                                                value={v.value}
+                                                checked={(!settings.thermalPaperWidth && v.value === '80mm') || settings.thermalPaperWidth === v.value}
+                                                onChange={() => setSettings(s => ({ ...s, thermalPaperWidth: v.value }))}
+                                                className="w-4 h-4 text-blue-600"
+                                            />
+                                            <span className="text-sm font-medium text-gray-700">{v.label}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        ) : (
+                            <div>
+                                <h3 className="font-semibold text-gray-700 mb-2">Paper Size</h3>
+                                <div className="flex space-x-4">
+                                    {['A4', 'A5'].map(v => (
+                                        <label key={v} className="flex items-center space-x-2 cursor-pointer">
+                                            <input type="radio" name="paperSize" value={v} checked={(!settings.paperSize && v === 'A4') || settings.paperSize === v} onChange={() => setSettings(s => ({ ...s, paperSize: v }))} className="w-4 h-4 text-blue-600" />
+                                            <span className="text-sm font-medium text-gray-700">{v} Size</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <div>
+                            <h3 className="font-semibold text-gray-700 mb-2">{settings.printType === 'THERMAL' ? 'Receipt Copies' : 'Copies Per Page'}</h3>
+                            <div className="flex space-x-4">
+                                {[1, 2].map(v => (
+                                    <label key={v} className="flex items-center space-x-2 cursor-pointer">
+                                        <input type="radio" name="copiesPerPage" value={v} checked={(!settings.copiesPerPage && v === 2) || settings.copiesPerPage === v} onChange={() => setSettings(s => ({ ...s, copiesPerPage: v }))} className="w-4 h-4 text-blue-600" />
+                                        <span className="text-sm font-medium text-gray-700">{v} {v === 1 ? 'Copy' : 'Copies'}</span>
+                                    </label>
+                                ))}
+                            </div>
                         </div>
                     </div>
                 </div>

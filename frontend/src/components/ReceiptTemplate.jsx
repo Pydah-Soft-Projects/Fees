@@ -39,9 +39,157 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
 
     // Configuration defaults if undefined
     const copies = settings?.copiesPerPage || 2;
+    const isThermal = settings?.printType === 'THERMAL';
+    const thermalWidth = settings?.thermalPaperWidth === '58mm' ? '58mm' : '80mm';
+    const is58 = thermalWidth === '58mm';
     const publicOrigin = settings?.publicOrigin
         || ((typeof window !== 'undefined' && window.location?.origin) ? window.location.origin : '')
         || (typeof process !== 'undefined' && process.env ? (process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || '') : '');
+
+    const formatStudentYears = (groupItems) => {
+        const yrVals = [...new Set(groupItems.map(i => i?.studentYear).filter(Boolean))];
+        const rawYr = yrVals.length > 0 ? yrVals : (student?.current_year ? [student.current_year] : []);
+        if (rawYr.length === 0) return '';
+        const formatted = rawYr.map(y => {
+            const n = Number(y);
+            if (!Number.isFinite(n) || n <= 0) return String(y);
+            const sfx = n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th';
+            return `${n}${sfx} Year`;
+        }).join(', ');
+        return ` (${formatted})`;
+    };
+
+    const ReceiptThermalCopy = ({ items, primary, totalAmount }) => {
+        const baseFont = is58 ? '9px' : '10px';
+        const smallFont = is58 ? '7.5px' : '8.5px';
+        const titleFont = is58 ? '11px' : '12px';
+        const labelWidth = is58 ? '52px' : '60px';
+        const createdDate = primary.createdAt ? new Date(primary.createdAt) : new Date();
+        const formattedDate = createdDate.toLocaleDateString('en-IN');
+        const formattedTime = createdDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+        return (
+            <div style={{
+                width: '100%',
+                padding: is58 ? '2mm 2mm' : '2.5mm 3mm',
+                boxSizing: 'border-box',
+                fontFamily: "'Inter', 'Segoe UI', Roboto, monospace, sans-serif",
+                fontSize: baseFont,
+                lineHeight: '1.35',
+                color: '#000',
+                backgroundColor: '#fff'
+            }}>
+                {/* Header */}
+                <div style={{ textAlign: 'center', paddingBottom: '5px', borderBottom: '1.5px dashed #000' }}>
+                    {showHeader && (
+                        <div style={{ fontSize: titleFont, fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.2px', lineHeight: '1.2' }}>
+                            {student.college || 'PYDAH COLLEGE OF ENGINEERING'}
+                        </div>
+                    )}
+                    <div style={{
+                        marginTop: showHeader ? '2px' : '0',
+                        fontWeight: '800',
+                        fontSize: is58 ? '9.5px' : '11px',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.5px'
+                    }}>
+                        FEE RECEIPT
+                    </div>
+                </div>
+
+                {/* Receipt & Student Info */}
+                <div style={{ padding: '6px 0', borderBottom: '1.5px dashed #000', fontSize: smallFont, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Rcpt No</span>
+                        <strong style={{ fontFamily: 'monospace', fontSize: baseFont, textAlign: 'right', wordBreak: 'break-all' }}>{primary.receiptNumber}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Date</span>
+                        <strong style={{ textAlign: 'right' }}>{formattedDate}, {formattedTime}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Name</span>
+                        <strong style={{ textTransform: 'uppercase', textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.student_name}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>PIN / Adm</span>
+                        <strong style={{ textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.pin_no || '-'} / {student.admission_number}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Course</span>
+                        <strong style={{ textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.course} - {student.branch}{formatStudentYears(items)}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
+                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Pay Mode</span>
+                        <strong style={{ textAlign: 'right', textTransform: 'uppercase' }}>{items[0].paymentMode}</strong>
+                    </div>
+                </div>
+
+                {/* Fee Particulars */}
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: smallFont, marginTop: '5px', tableLayout: 'fixed' }}>
+                    <thead>
+                        <tr style={{ borderBottom: '1px solid #000' }}>
+                            <th style={{ textAlign: 'left', padding: '3px 2px', fontWeight: '800', width: is58 ? '18px' : '22px' }}>#</th>
+                            <th style={{ textAlign: 'left', padding: '3px 2px', fontWeight: '800' }}>Particulars</th>
+                            <th style={{ textAlign: 'right', padding: '3px 2px', fontWeight: '800', width: is58 ? '52px' : '64px' }}>Amt (₹)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {items.map((item, index) => {
+                            const feeHeadId = String(item.feeHead?._id || item.feeHead || '');
+                            const isMasked = maskedFeeHeads.some(id => String(id) === feeHeadId);
+                            const displayName = isMasked ? maskName : (item.feeHead?.name || 'Fee');
+                            return (
+                                <tr key={index} style={{ borderBottom: '1px dotted #999' }}>
+                                    <td style={{ padding: '3.5px 2px', verticalAlign: 'top' }}>{index + 1}.</td>
+                                    <td style={{ padding: '3.5px 2px', verticalAlign: 'top', wordBreak: 'break-word' }}>
+                                        <div style={{ fontWeight: '700' }}>{displayName}</div>
+                                        {item.remarks && <div style={{ fontSize: is58 ? '7px' : '7.5px', fontStyle: 'italic', marginTop: '1px' }}>{item.remarks}</div>}
+                                    </td>
+                                    <td style={{ padding: '3.5px 2px', textAlign: 'right', fontWeight: '700', verticalAlign: 'top', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                                        {Number(item.amount || 0).toLocaleString('en-IN')}
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+
+                {/* Total */}
+                <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    borderTop: '1.5px solid #000',
+                    borderBottom: '1.5px solid #000',
+                    padding: '5px 2px',
+                    marginTop: '4px',
+                    fontWeight: '900',
+                    fontSize: is58 ? '10px' : '11px',
+                    fontVariantNumeric: 'tabular-nums'
+                }}>
+                    <span>TOTAL PAID</span>
+                    <span>₹{totalAmount.toLocaleString('en-IN')}</span>
+                </div>
+
+                {/* Signatory */}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px', paddingBottom: '6px', borderBottom: '1px dashed #000' }}>
+                    <div style={{ textAlign: 'center', fontSize: is58 ? '7px' : '8px', minWidth: is58 ? '95px' : '115px', maxWidth: '65%' }}>
+                        <div style={{ height: '16px' }}></div>
+                        <div style={{ borderTop: '1px solid #000', paddingTop: '2.5px', fontWeight: '800', textTransform: 'uppercase', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {primary.collectedByName || 'PADALA AJAYAKUMAR'}
+                        </div>
+                        <div style={{ fontWeight: '600', marginTop: '1px' }}>Authorized Signatory</div>
+                    </div>
+                </div>
+
+                {/* Footer */}
+                <div style={{ textAlign: 'center', marginTop: '5px', fontSize: is58 ? '6.5px' : '7.5px' }}>
+                    <div style={{ fontWeight: '700', letterSpacing: '0.2px' }}>Powered by Campo · www.campo.co.in</div>
+                </div>
+            </div>
+        );
+    };
 
     // Helper component for a single receipt copy
     const ReceiptOneCopy = ({ copyTitle, items, primary, totalAmount, cellPadding, headerPadding }) => {
@@ -324,7 +472,9 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
     // If paperSize is set to 'A5' or 'auto', let the browser offer native dialog options.
     // Otherwise include orientation (e.g. 'A4 landscape') which modern browsers understand for @page.
     let pageCssSize;
-    if (paperSizeStr === 'auto') {
+    if (isThermal) {
+        pageCssSize = `${thermalWidth} auto`;
+    } else if (paperSizeStr === 'auto') {
         pageCssSize = 'auto';
     } else {
         pageCssSize = paperSizeStr + (orientation === 'landscape' ? ' landscape' : '');
@@ -346,7 +496,7 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
 
     return (
         <div ref={ref} style={{
-            width: '100%',
+            width: isThermal ? thermalWidth : '100%',
             backgroundColor: 'white',
             fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
             color: '#000',
@@ -361,9 +511,9 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
             <style type="text/css" media="print">
                 {`
                     @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@800&family=Inter:wght@400;500;600;700;800&display=swap');
-                    @page { size: ${pageCssSize}; margin: 5mm; }
+                    @page { size: ${pageCssSize}; margin: ${isThermal ? '2mm' : '5mm'}; }
                     html, body { -webkit-print-color-adjust: exact; margin: 0; padding: 0; }
-                    .receipt-page { page-break-after: always; ${copies === 2 ? 'height: 100vh; display: flex; flex-direction: column; justify-content: space-between;' : ''} box-sizing: border-box; }
+                    .receipt-page { page-break-after: always; ${!isThermal && copies === 2 ? 'height: 100vh; display: flex; flex-direction: column; justify-content: space-between;' : ''} box-sizing: border-box; }
                     .receipt-page:last-child { page-break-after: avoid; }
                 `}
             </style>
@@ -373,6 +523,38 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                 const groupTotalAmount = groupItems.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
                 const groupCellPadding = groupItems.length > 4 ? '3px 8px' : (groupItems.length > 2 ? '4px 8px' : '5px 8px');
                 const groupHeaderPadding = groupItems.length > 4 ? '4px 8px' : '6px 8px';
+
+                if (isThermal) {
+                    return (
+                        <div key={groupIndex} className="receipt-page">
+                            <ReceiptThermalCopy
+                                copyTitle="STUDENT COPY"
+                                items={groupItems}
+                                primary={groupPrimary}
+                                totalAmount={groupTotalAmount}
+                            />
+                            {copies === 2 && (
+                                <>
+                                    <div style={{
+                                        borderBottom: '1.5px dashed #000',
+                                        margin: '4mm 2mm',
+                                        textAlign: 'center',
+                                        fontSize: '7px',
+                                        lineHeight: '0.1em'
+                                    }}>
+                                        <span style={{ background: '#fff', padding: '0 4px', color: '#555' }}>✂ CUT HERE</span>
+                                    </div>
+                                    <ReceiptThermalCopy
+                                        copyTitle="OFFICE COPY"
+                                        items={groupItems}
+                                        primary={groupPrimary}
+                                        totalAmount={groupTotalAmount}
+                                    />
+                                </>
+                            )}
+                        </div>
+                    );
+                }
 
                 return (
                     <div key={groupIndex} className="receipt-page">

@@ -33,6 +33,16 @@ const settingSchema = mongoose.Schema({
     type: String,
     default: 'Processing Fee', // Default name for masked fees
   },
+  printType: {
+    type: String,
+    enum: ['NORMAL', 'THERMAL'],
+    default: 'NORMAL',
+  },
+  thermalPaperWidth: {
+    type: String,
+    enum: ['80mm', '58mm'],
+    default: '80mm',
+  },
   paperSize: {
     type: String,
     enum: ['A4', 'A5'],
