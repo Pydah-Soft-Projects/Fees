@@ -1497,7 +1497,35 @@ const OverallConcession = () => {
             const fileScope = mode === 'revised' ? 'RevisedOnly' : 'All';
             const fileName = `Overall_Concessions_${fileCollege}_${fileCourse}_${fileBatch}${fileYear}_${fileScope}${includeNormalFees ? '_Combined' : ''}.xlsx`;
 
-            XLSX.writeFile(wb, fileName);
+            const rawBytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+            const cfb = XLSX.CFB?.read(new Uint8Array(rawBytes), { type: 'array' });
+            const sheetEntry = cfb ? XLSX.CFB.find(cfb, '/xl/worksheets/sheet1.xml') : null;
+            if (sheetEntry && sheetEntry.content) {
+                let xml = new TextDecoder().decode(new Uint8Array(sheetEntry.content));
+                const paneXml = '<pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/>';
+                if (/<sheetView([^>]*)\/>/.test(xml)) {
+                    xml = xml.replace(/<sheetView([^>]*)\/>/, `<sheetView$1>${paneXml}</sheetView>`);
+                } else if (xml.includes('</sheetView>')) {
+                    xml = xml.replace('</sheetView>', `${paneXml}</sheetView>`);
+                }
+                const encoded = new TextEncoder().encode(xml);
+                sheetEntry.content = encoded;
+                sheetEntry.size = encoded.length;
+                const outBytes = XLSX.CFB.write(cfb, { type: 'array', fileType: 'zip' });
+                const blob = new Blob([new Uint8Array(outBytes)], {
+                    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } else {
+                XLSX.writeFile(wb, fileName);
+            }
             setDownloadModalOpen(false);
         } catch (err) {
             alert('Excel export failed: ' + (err.message || 'Unknown error'));
