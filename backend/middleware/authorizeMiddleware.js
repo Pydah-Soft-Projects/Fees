@@ -87,8 +87,14 @@ const API_ACCESS_RULES = [
     prefix: '/api/overall-concessions',
     permissions: [
       '/overall-concessions',
+      'overall_concession_add_read',
+      'overall_concession_add_write',
       'overall_concession_add',
+      'overall_concession_view_read',
+      'overall_concession_view_write',
       'overall_concession_view',
+      'overall_concession_bulk_read',
+      'overall_concession_bulk_write',
       'overall_concession_bulk',
       'overall_concession_requests_read',
       'overall_concession_requests_write',
@@ -234,8 +240,14 @@ const authorize = (req, res, next) => {
   // `/overall-concessions` alone is page access only. Full legacy unlock applies
   // only when that page path exists and no tab-level sub-permissions are set.
   const OVERALL_CONC_SUBS = [
+    'overall_concession_add_read',
+    'overall_concession_add_write',
     'overall_concession_add',
+    'overall_concession_view_read',
+    'overall_concession_view_write',
     'overall_concession_view',
+    'overall_concession_bulk_read',
+    'overall_concession_bulk_write',
     'overall_concession_bulk',
     'overall_concession_requests_read',
     'overall_concession_requests_write',
@@ -247,10 +259,21 @@ const authorize = (req, res, next) => {
   const hasOverallConcessionPerm = (...keys) => (
     hasOverallLegacyFull() || hasPermission(user, keys)
   );
+  const hasOverallAddWrite = () => hasOverallConcessionPerm(
+    'overall_concession_add_write',
+    'overall_concession_add'
+  );
+  const hasOverallBulkWrite = () => hasOverallConcessionPerm(
+    'overall_concession_bulk_write',
+    'overall_concession_bulk'
+  );
   const hasOverallRequestsRead = () => hasOverallConcessionPerm(
     'overall_concession_requests_read',
     'overall_concession_requests_write',
-    'overall_concession_requests'
+    'overall_concession_requests',
+    'overall_concession_add_read',
+    'overall_concession_add_write',
+    'overall_concession_add'
   );
   const hasOverallRequestsWrite = () => hasOverallConcessionPerm(
     'overall_concession_requests_write',
@@ -262,14 +285,7 @@ const authorize = (req, res, next) => {
       if (
         hasOverallLegacyFull()
         || hasOverallPagePath()
-        || hasPermission(user, [
-          'overall_concession_add',
-          'overall_concession_view',
-          'overall_concession_bulk',
-          'overall_concession_requests_read',
-          'overall_concession_requests_write',
-          'overall_concession_requests',
-        ])
+        || hasPermission(user, OVERALL_CONC_SUBS)
       ) {
         return next();
       }
@@ -277,31 +293,31 @@ const authorize = (req, res, next) => {
     }
 
     if (path === '/api/overall-concessions' && req.method === 'POST') {
-      if (hasOverallConcessionPerm('overall_concession_add')) {
+      if (hasOverallAddWrite()) {
         return next();
       }
-      return res.status(403).json({ message: 'Forbidden: overall concession add/manage permission required' });
+      return res.status(403).json({ message: 'Forbidden: overall concession add/manage write permission required' });
     }
 
     if (path.match(/^\/api\/overall-concessions\/[^/]+$/) && req.method === 'DELETE') {
-      if (hasOverallConcessionPerm('overall_concession_add')) {
+      if (hasOverallAddWrite()) {
         return next();
       }
-      return res.status(403).json({ message: 'Forbidden: overall concession add/manage permission required' });
+      return res.status(403).json({ message: 'Forbidden: overall concession add/manage write permission required' });
     }
 
     if ((path === '/api/overall-concessions/bulk' || path === '/api/overall-concessions/bulk-multi') && req.method === 'POST') {
-      if (hasOverallConcessionPerm('overall_concession_bulk')) {
+      if (hasOverallBulkWrite()) {
         return next();
       }
-      return res.status(403).json({ message: 'Forbidden: overall concession bulk permission required' });
+      return res.status(403).json({ message: 'Forbidden: overall concession bulk write permission required' });
     }
 
     if (path === '/api/overall-concessions/request' && req.method === 'POST') {
-      if (hasOverallConcessionPerm('overall_concession_add')) {
+      if (hasOverallAddWrite()) {
         return next();
       }
-      return res.status(403).json({ message: 'Forbidden: overall concession add/manage permission required' });
+      return res.status(403).json({ message: 'Forbidden: overall concession add/manage write permission required' });
     }
 
     if (path === '/api/overall-concessions/requests' && req.method === 'GET') {

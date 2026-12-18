@@ -75,7 +75,11 @@ const getOverallConcessions = async (req, res) => {
         }
 
         const isSuperAdminUser = String(req.user?.role || '').trim().toLowerCase() === 'superadmin';
-        if (!isSuperAdminUser && req.user?.bulkLoadBatchRestricted) {
+        const userPerms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+        const hasBulkWritePerm = userPerms.includes('overall_concession_bulk_write')
+            || userPerms.includes('overall_concession_bulk')
+            || (userPerms.includes('/overall-concessions') && !userPerms.some(p => String(p).startsWith('overall_concession_')));
+        if (!isSuperAdminUser && req.user?.bulkLoadBatchRestricted && hasBulkWritePerm) {
             const allowedBatches = Array.isArray(req.user.batches) ? req.user.batches.filter(Boolean) : [];
             if (allowedBatches.length === 0) {
                 return res.json([]);

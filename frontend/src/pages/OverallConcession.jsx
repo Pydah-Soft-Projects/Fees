@@ -152,13 +152,17 @@ const OverallConcession = () => {
     const role        = user.role;
     const isSuperAdmin = String(role || '').trim().toLowerCase() === 'superadmin';
     const isAdminRole = role === 'superadmin' || role === 'admin';
-    const isBulkBatchRestricted = !isSuperAdmin && Boolean(user.bulkLoadBatchRestricted);
-    const userAllowedBatches = Array.isArray(user.batches) ? user.batches : [];
     // Page path alone must NOT unlock all tabs. Only grant full legacy access when
     // the role has `/overall-concessions` and no tab-level sub-permissions yet.
     const OVERALL_CONC_SUBS = [
+        'overall_concession_add_read',
+        'overall_concession_add_write',
         'overall_concession_add',
+        'overall_concession_view_read',
+        'overall_concession_view_write',
         'overall_concession_view',
+        'overall_concession_bulk_read',
+        'overall_concession_bulk_write',
         'overall_concession_bulk',
         'overall_concession_requests_read',
         'overall_concession_requests_write',
@@ -167,9 +171,20 @@ const OverallConcession = () => {
     const hasPagePath = permissions.includes('/overall-concessions');
     const hasAnySub = OVERALL_CONC_SUBS.some(p => permissions.includes(p));
     const hasLegacyFull = hasPagePath && !hasAnySub;
-    const canAdd = isAdminRole || hasLegacyFull || permissions.includes('overall_concession_add');
-    const canView = isAdminRole || hasLegacyFull || hasPagePath || permissions.includes('overall_concession_view');
-    const canBulk = isAdminRole || hasLegacyFull || permissions.includes('overall_concession_bulk');
+    const canAddWrite = isAdminRole || hasLegacyFull
+        || permissions.includes('overall_concession_add_write')
+        || permissions.includes('overall_concession_add');
+    const canAdd = canAddWrite || permissions.includes('overall_concession_add_read');
+    const canViewWrite = isAdminRole || hasLegacyFull
+        || permissions.includes('overall_concession_view_write')
+        || permissions.includes('overall_concession_view');
+    const canView = canViewWrite || hasPagePath || permissions.includes('overall_concession_view_read');
+    const canBulkWrite = isAdminRole || hasLegacyFull
+        || permissions.includes('overall_concession_bulk_write')
+        || permissions.includes('overall_concession_bulk');
+    const canBulk = canBulkWrite || permissions.includes('overall_concession_bulk_read');
+    const isBulkBatchRestricted = !isSuperAdmin && Boolean(user.bulkLoadBatchRestricted) && canBulkWrite;
+    const userAllowedBatches = Array.isArray(user.batches) ? user.batches : [];
     // Requests: write = all ops; read = view only (no approve/reject/edit)
     const canRequestsWrite = isAdminRole || hasLegacyFull
         || permissions.includes('overall_concession_requests_write')
@@ -2710,14 +2725,14 @@ const OverallConcession = () => {
                                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                                 <h3 className="text-sm font-bold text-slate-800">Set Revised Fee (Concession)</h3>
                                                 <div className="flex items-center gap-2 text-xs">
-                                                    <select className="border border-slate-300 rounded-lg p-2 bg-slate-50 focus:ring-blue-500 focus:border-blue-500"
-                                                        value={selectedNewHead} onChange={e => setSelectedNewHead(e.target.value)}>
+                                                    <select className="border border-slate-300 rounded-lg p-2 bg-slate-50 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                        value={selectedNewHead} onChange={e => setSelectedNewHead(e.target.value)} disabled={!canAddWrite}>
                                                         <option value="">Select Fee Component to Add...</option>
                                                         {feeHeads.filter(fh => !activeEditHeads.includes(normalizeFeeHeadId(fh._id))).map(fh => (
                                                             <option key={fh._id} value={normalizeFeeHeadId(fh._id)}>{fh.name} ({fh.code || 'N/A'})</option>
                                                         ))}
                                                     </select>
-                                                    <button type="button" onClick={handleAddEditHead} disabled={!selectedNewHead}
+                                                    <button type="button" onClick={handleAddEditHead} disabled={!selectedNewHead || !canAddWrite}
                                                         className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-2 rounded-lg transition disabled:opacity-50 flex items-center gap-1 shadow-sm shrink-0">
                                                         <Plus size={14} /> Add Component
                                                     </button>
@@ -2766,9 +2781,9 @@ const OverallConcession = () => {
                                                                                 <td className="px-2 py-3">
                                                                                     <div className="flex justify-center">
                                                                                         <select value={rowType} onChange={e => handleConcessionTypeChange(fhId, e.target.value)}
-                                                                                            disabled={isHeadApproved}
-                                                                                            title={isHeadApproved ? 'Approved fee component type cannot be changed' : ''}
-                                                                                            className={`w-[112px] border rounded-lg p-1.5 text-xs font-semibold ${isHeadApproved ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'bg-slate-50 border-slate-300'}`}>
+                                                                                            disabled={isHeadApproved || !canAddWrite}
+                                                                                            title={isHeadApproved ? 'Approved fee component type cannot be changed' : (!canAddWrite ? 'Read-only access' : '')}
+                                                                                            className={`w-[112px] border rounded-lg p-1.5 text-xs font-semibold ${(isHeadApproved || !canAddWrite) ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'bg-slate-50 border-slate-300'}`}>
                                                                                             <option value="REVISED">Revised Fee</option>
                                                                                             <option value="CONCESSION">Concession</option>
                                                                                         </select>
@@ -2784,17 +2799,17 @@ const OverallConcession = () => {
                                                                                                     value={draftAmounts[buildDraftKey(fhId, yr)] || ''}
                                                                                                     onChange={e => handleAmountChange(fhId, yr, e.target.value)}
                                                                                                     onWheel={e => e.target.blur()}
-                                                                                                    disabled={isCellApproved}
-                                                                                                    title={isCellApproved ? 'Approved amount cannot be edited' : ''}
-                                                                                                    className={`w-full border pl-6 pr-2 py-1.5 rounded-lg text-xs font-semibold ${isCellApproved ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'border-slate-300 text-slate-800 focus:ring-1 focus:ring-blue-500'}`} />
+                                                                                                    disabled={isCellApproved || !canAddWrite}
+                                                                                                    title={isCellApproved ? 'Approved amount cannot be edited' : (!canAddWrite ? 'Read-only access' : '')}
+                                                                                                    className={`w-full border pl-6 pr-2 py-1.5 rounded-lg text-xs font-semibold ${(isCellApproved || !canAddWrite) ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'border-slate-300 text-slate-800 focus:ring-1 focus:ring-blue-500'}`} />
                                                                                             </div>
                                                                                         </td>
                                                                                     );
                                                                                 })}
                                                                                 <td className="px-2 py-3 text-center">
-                                                                                    <button type="button" onClick={() => handleRemoveEditHead(fhId)} disabled={isSaving || isHeadApproved}
+                                                                                    <button type="button" onClick={() => handleRemoveEditHead(fhId)} disabled={isSaving || isHeadApproved || !canAddWrite}
                                                                                         className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
-                                                                                        title={isHeadApproved ? 'Approved component cannot be removed' : 'Remove component'}>
+                                                                                        title={isHeadApproved ? 'Approved component cannot be removed' : (!canAddWrite ? 'Read-only access' : 'Remove component')}>
                                                                                         <Trash2 size={14} />
                                                                                     </button>
                                                                                 </td>
@@ -2821,12 +2836,13 @@ const OverallConcession = () => {
                                                                 <input
                                                                     type="text"
                                                                     placeholder="e.g. Sports concession"
+                                                                    disabled={!canAddWrite}
                                                                     value={yearRemarks[yr] || ''}
                                                                     onChange={e => {
                                                                         markFormDirty();
                                                                         setYearRemarks({ ...yearRemarks, [yr]: e.target.value });
                                                                     }}
-                                                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs text-slate-800 bg-white focus:ring-1 focus:ring-blue-500 outline-none"
+                                                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs text-slate-800 bg-white focus:ring-1 focus:ring-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                                                 />
                                                             </div>
                                                         ))}
@@ -2835,7 +2851,7 @@ const OverallConcession = () => {
                                             )}
 
                                             {/* Submit for Approval button */}
-                                            {(activeEditHeads.length > 0 || isFormDirty) && (
+                                            {canAddWrite && (activeEditHeads.length > 0 || isFormDirty) && (
                                                 <div className="flex justify-end pt-4 border-t border-slate-100">
                                                     <button type="button" onClick={handleSubmitForApproval} disabled={isSaving}
                                                         className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2.5 rounded-lg transition-all shadow-md flex items-center justify-center gap-2 text-xs">
@@ -5457,7 +5473,8 @@ const OverallConcession = () => {
                                                                 <div>{fh.name}</div>
                                                                 <div className="mt-1 flex flex-row gap-1 justify-center items-center">
                                                                     <select
-                                                                        className="text-[9px] bg-slate-50 border border-slate-300 rounded px-1 py-0.5 cursor-pointer font-medium w-full max-w-[110px]"
+                                                                        disabled={!canBulkWrite}
+                                                                        className="text-[9px] bg-slate-50 border border-slate-300 rounded px-1 py-0.5 cursor-pointer font-medium w-full max-w-[110px] disabled:opacity-50 disabled:cursor-not-allowed"
                                                                         value={bulkConcTypes[`_global_${fh._id}`] || 'REVISED'}
                                                                         onChange={e => {
                                                                             const type = e.target.value;
@@ -5471,7 +5488,8 @@ const OverallConcession = () => {
                                                                         <option value="CONCESSION">Concession</option>
                                                                     </select>
                                                                     <select
-                                                                        className="text-[9px] bg-slate-50 border border-slate-300 rounded px-1 py-0.5 cursor-pointer font-medium w-full max-w-[110px]"
+                                                                        disabled={!canBulkWrite}
+                                                                        className="text-[9px] bg-slate-50 border border-slate-300 rounded px-1 py-0.5 cursor-pointer font-medium w-full max-w-[110px] disabled:opacity-50 disabled:cursor-not-allowed"
                                                                         value={bulkApplyMode[fh._id] || 'single'}
                                                                         onChange={e => {
                                                                             const mode = e.target.value;
@@ -5523,7 +5541,8 @@ const OverallConcession = () => {
                                                                                 <input
                                                                                     type="text"
                                                                                     placeholder="Remarks"
-                                                                                    className={`w-full px-2 py-1.5 text-xs border rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none transition ${isRemEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 text-blue-900 font-medium' : 'border-slate-200'}`}
+                                                                                    disabled={!canBulkWrite}
+                                                                                    className={`w-full px-2 py-1.5 text-xs border rounded focus:ring-1 focus:ring-blue-400 focus:border-blue-400 outline-none transition disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${isRemEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 text-blue-900 font-medium' : 'border-slate-200'}`}
                                                                                     value={bulkRemarks[remKey] || ''}
                                                                                     onChange={e => {
                                                                                         const val = e.target.value;
@@ -5549,9 +5568,9 @@ const OverallConcession = () => {
                                                                                 <input
                                                                                     type="number"
                                                                                     min="0"
-                                                                                    disabled={isApprovedCell}
-                                                                                    title={isApprovedCell ? 'Approved amount cannot be edited' : ''}
-                                                                                    className={`w-full px-2 py-1.5 text-xs text-right border rounded outline-none transition ${isApprovedCell ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed font-semibold' : isAmtEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 font-bold text-blue-900 focus:ring-1 focus:ring-blue-400 focus:border-blue-400' : 'border-slate-200 focus:ring-1 focus:ring-blue-400 focus:border-blue-400'}`}
+                                                                                    disabled={isApprovedCell || !canBulkWrite}
+                                                                                    title={isApprovedCell ? 'Approved amount cannot be edited' : (!canBulkWrite ? 'Read-only access' : '')}
+                                                                                    className={`w-full px-2 py-1.5 text-xs text-right border rounded outline-none transition ${(isApprovedCell || !canBulkWrite) ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed font-semibold' : isAmtEdited ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300 font-bold text-blue-900 focus:ring-1 focus:ring-blue-400 focus:border-blue-400' : 'border-slate-200 focus:ring-1 focus:ring-blue-400 focus:border-blue-400'}`}
                                                                                     placeholder="—"
                                                                                     value={bulkAmounts[cellKey] ?? ''}
                                                                                     onChange={e => handleBulkAmountChange(s.admission_number, yr, fh._id, e.target.value)}
@@ -5571,16 +5590,20 @@ const OverallConcession = () => {
                                         {/* Save bar */}
                                         <div className="p-4 border-t border-slate-200 flex items-center justify-between sticky bottom-0 bg-white rounded-b-xl">
                                             <span className="text-xs text-slate-500">{bulkQuotaFilter ? `${bulkQuotaFilter} quota` : ''}</span>
-                                            <button onClick={handleBulkSaveAll} disabled={bulkSaving}
-                                                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2">
-                                                {bulkSaving ? (
-                                                    <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> {isSuperAdmin ? 'Saving...' : 'Submitting...'}</>
-                                                ) : isSuperAdmin ? (
-                                                    <><Save size={14} /> Save All</>
-                                                ) : (
-                                                    <><Send size={14} /> Submit Request</>
-                                                )}
-                                            </button>
+                                            {canBulkWrite ? (
+                                                <button onClick={handleBulkSaveAll} disabled={bulkSaving}
+                                                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2">
+                                                    {bulkSaving ? (
+                                                        <><span className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full"></span> {isSuperAdmin ? 'Saving...' : 'Submitting...'}</>
+                                                    ) : isSuperAdmin ? (
+                                                        <><Save size={14} /> Save All</>
+                                                    ) : (
+                                                        <><Send size={14} /> Submit Request</>
+                                                    )}
+                                                </button>
+                                            ) : (
+                                                <span className="text-xs font-semibold text-slate-400 italic">Read-only access</span>
+                                            )}
                                         </div>
                                     </div>
                                 );

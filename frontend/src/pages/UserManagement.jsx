@@ -109,19 +109,71 @@ const UserManagement = () => {
     };
 
     const OVERALL_CONCESSION_SUBS = [
-        'overall_concession_add',
-        'overall_concession_view',
-        'overall_concession_bulk',
+        'overall_concession_add_read',
+        'overall_concession_add_write',
+        'overall_concession_view_read',
+        'overall_concession_view_write',
+        'overall_concession_bulk_read',
+        'overall_concession_bulk_write',
         'overall_concession_requests_read',
         'overall_concession_requests_write',
     ];
     const OVERALL_CONCESSION_SUB_LABELS = {
-        overall_concession_add: 'Add / Manage',
-        overall_concession_view: 'View Overview',
-        overall_concession_bulk: 'Bulk Load',
+        overall_concession_add_read: 'Add / Manage (Read)',
+        overall_concession_add_write: 'Add / Manage (Write)',
+        overall_concession_view_read: 'View Overview (Read)',
+        overall_concession_view_write: 'View Overview (Write)',
+        overall_concession_bulk_read: 'Bulk Load (Read)',
+        overall_concession_bulk_write: 'Bulk Load (Write)',
         overall_concession_requests_read: 'Requests (Read)',
         overall_concession_requests_write: 'Requests (Write)',
     };
+    const OVERALL_CONCESSION_LEGACY = [
+        'overall_concession_add',
+        'overall_concession_view',
+        'overall_concession_bulk',
+        'overall_concession_requests',
+    ];
+    const OVERALL_CONCESSION_PAIRS = [
+        { label: 'Add / Manage', read: 'overall_concession_add_read', write: 'overall_concession_add_write', legacy: 'overall_concession_add' },
+        { label: 'View Overview', read: 'overall_concession_view_read', write: 'overall_concession_view_write', legacy: 'overall_concession_view' },
+        { label: 'Bulk Load', read: 'overall_concession_bulk_read', write: 'overall_concession_bulk_write', legacy: 'overall_concession_bulk' },
+        { label: 'Requests', read: 'overall_concession_requests_read', write: 'overall_concession_requests_write', legacy: 'overall_concession_requests' },
+    ];
+    const isOverallSubChecked = (perms = [], sub) => {
+        if (perms.includes(sub)) return true;
+        const pair = OVERALL_CONCESSION_PAIRS.find(p => p.read === sub || p.write === sub);
+        if (!pair) return false;
+        if (sub === pair.write) return perms.includes(pair.legacy);
+        return perms.includes(pair.write) || perms.includes(pair.legacy);
+    };
+    const toggleOverallSubPermission = (perms = [], sub) => {
+        const pair = OVERALL_CONCESSION_PAIRS.find(p => p.read === sub || p.write === sub);
+        if (!pair) {
+            return perms.includes(sub) ? perms.filter(p => p !== sub) : [...perms, sub];
+        }
+        const has = perms.includes(sub) || (sub === pair.write && perms.includes(pair.legacy));
+        let next = [...perms];
+        if (has) {
+            next = next.filter(p => p !== sub);
+            if (sub === pair.write) {
+                next = next.filter(p => p !== pair.legacy);
+            }
+            if (sub === pair.read) {
+                next = next.filter(p => p !== pair.write && p !== pair.legacy);
+            }
+        } else {
+            next.push(sub);
+            if (sub === pair.write && !next.includes(pair.read)) {
+                next.push(pair.read);
+            }
+            next = next.filter(p => p !== pair.legacy);
+        }
+        return next;
+    };
+    const hasOverallBulkWrite = (perms = []) => (
+        perms.includes('overall_concession_bulk_write') || perms.includes('overall_concession_bulk')
+    );
 
     const PROCEEDINGS_SUBS = [
         'proceedings_view',
@@ -501,7 +553,7 @@ const UserManagement = () => {
                 currentPermissions = currentPermissions.filter(p => p !== 'proceedings_approve' && p !== 'proceedings_verify' && p !== 'proceedings_edit' && p !== 'proceedings_view');
             }
             if (path === '/overall-concessions') {
-                currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && p !== 'overall_concession_requests');
+                currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && !OVERALL_CONCESSION_LEGACY.includes(p));
             }
         } else {
             currentPermissions = [...currentPermissions, path];
@@ -523,44 +575,29 @@ const UserManagement = () => {
                 if (!currentPermissions.includes('proceedings_view')) currentPermissions.push('proceedings_view');
             }
             if (path === '/overall-concessions') {
-                if (!currentPermissions.includes('overall_concession_view')) currentPermissions.push('overall_concession_view');
+                if (!currentPermissions.includes('overall_concession_view_read')) currentPermissions.push('overall_concession_view_read');
             }
         }
         setRoleFormData(prev => ({
             ...prev,
             permissions: currentPermissions,
-            bulkLoadBatchRestricted: currentPermissions.includes('overall_concession_bulk') ? prev.bulkLoadBatchRestricted : false
+            bulkLoadBatchRestricted: hasOverallBulkWrite(currentPermissions) ? prev.bulkLoadBatchRestricted : false
         }));
     };
 
     const handleRoleSubPermissionToggle = (permission) => {
         let currentPermissions = roleFormData.permissions || [];
-        const hasWriteLegacy = currentPermissions.includes('overall_concession_requests');
-        const has = currentPermissions.includes(permission)
-            || (permission === 'overall_concession_requests_write' && hasWriteLegacy);
-
-        if (has) {
-            currentPermissions = currentPermissions.filter(p => p !== permission);
-            if (permission === 'overall_concession_requests_write') {
-                currentPermissions = currentPermissions.filter(p => p !== 'overall_concession_requests');
-            }
-            if (permission === 'overall_concession_requests_read') {
-                currentPermissions = currentPermissions.filter(p =>
-                    p !== 'overall_concession_requests_write' && p !== 'overall_concession_requests'
-                );
-            }
+        if (OVERALL_CONCESSION_SUBS.includes(permission)) {
+            currentPermissions = toggleOverallSubPermission(currentPermissions, permission);
         } else {
-            currentPermissions = [...currentPermissions, permission];
-            if (permission === 'overall_concession_requests_write'
-                && !currentPermissions.includes('overall_concession_requests_read')) {
-                currentPermissions.push('overall_concession_requests_read');
-            }
-            currentPermissions = currentPermissions.filter(p => p !== 'overall_concession_requests');
+            currentPermissions = currentPermissions.includes(permission)
+                ? currentPermissions.filter(p => p !== permission)
+                : [...currentPermissions, permission];
         }
         setRoleFormData(prev => ({
             ...prev,
             permissions: currentPermissions,
-            bulkLoadBatchRestricted: currentPermissions.includes('overall_concession_bulk') ? prev.bulkLoadBatchRestricted : false
+            bulkLoadBatchRestricted: hasOverallBulkWrite(currentPermissions) ? prev.bulkLoadBatchRestricted : false
         }));
     };
 
@@ -1509,7 +1546,7 @@ const UserManagement = () => {
                                                                             currentPermissions = currentPermissions.filter(p => p !== 'proceedings_approve' && p !== 'proceedings_verify' && p !== 'proceedings_edit' && p !== 'proceedings_view');
                                                                         }
                                                                         if (path === '/overall-concessions') {
-                                                                            currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && p !== 'overall_concession_requests');
+                                                                            currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && !OVERALL_CONCESSION_LEGACY.includes(p));
                                                                         }
                                                                     } else {
                                                                         currentPermissions = [...currentPermissions, path];
@@ -1535,7 +1572,7 @@ const UserManagement = () => {
                                                                             if (!currentPermissions.includes('proceedings_view')) currentPermissions.push('proceedings_view');
                                                                         }
                                                                         if (path === '/overall-concessions') {
-                                                                            if (!currentPermissions.includes('overall_concession_view')) currentPermissions.push('overall_concession_view');
+                                                                            if (!currentPermissions.includes('overall_concession_view_read')) currentPermissions.push('overall_concession_view_read');
                                                                         }
                                                                     }
                                                                     setFormData({ ...formData, permissions: currentPermissions });
@@ -1601,49 +1638,47 @@ const UserManagement = () => {
 
                                                     {/* Sub-Permissions for Overall Concessions */}
                                                     {page.path === '/overall-concessions' && (formData.permissions || []).includes('/overall-concessions') && (
-                                                        <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                                                            {OVERALL_CONCESSION_SUBS.map(sub => (
-                                                                <div key={sub}>
-                                                                    <label className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            checked={
-                                                                                (formData.permissions || []).includes(sub)
-                                                                                || (sub === 'overall_concession_requests_write' && (formData.permissions || []).includes('overall_concession_requests'))
-                                                                                || (sub === 'overall_concession_requests_read' && (
-                                                                                    (formData.permissions || []).includes('overall_concession_requests_write')
-                                                                                    || (formData.permissions || []).includes('overall_concession_requests')
-                                                                                ))
-                                                                            }
-                                                                            onChange={(() => {
-                                                                                const toggle = () => {
-                                                                                    let p = formData.permissions || [];
-                                                                                    const has = p.includes(sub)
-                                                                                        || (sub === 'overall_concession_requests_write' && p.includes('overall_concession_requests'));
-                                                                                    if (has) {
-                                                                                        p = p.filter(x => x !== sub);
-                                                                                        if (sub === 'overall_concession_requests_write') {
-                                                                                            p = p.filter(x => x !== 'overall_concession_requests');
-                                                                                        }
-                                                                                        if (sub === 'overall_concession_requests_read') {
-                                                                                            p = p.filter(x => x !== 'overall_concession_requests_write' && x !== 'overall_concession_requests');
-                                                                                        }
-                                                                                    } else {
-                                                                                        p = [...p, sub];
-                                                                                        if (sub === 'overall_concession_requests_write' && !p.includes('overall_concession_requests_read')) {
-                                                                                            p.push('overall_concession_requests_read');
-                                                                                        }
-                                                                                        p = p.filter(x => x !== 'overall_concession_requests');
-                                                                                    }
-                                                                                    setFormData({ ...formData, permissions: p });
-                                                                                };
-                                                                                return toggle;
-                                                                            })()}
-                                                                            className="rounded text-blue-600 focus:ring-blue-500"
-                                                                        />
-                                                                        <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
-                                                                    </label>
-                                                                    {sub === 'overall_concession_bulk' && roles.find(r => r.name === formData.role)?.bulkLoadBatchRestricted && (formData.permissions || []).includes('overall_concession_bulk') && (
+                                                        <div className="ml-6 mt-1 space-y-1.5 border-l-2 border-gray-200 pl-2">
+                                                            {OVERALL_CONCESSION_PAIRS.map(pair => (
+                                                                <div key={pair.read}>
+                                                                    <div className="flex items-center justify-between gap-3 p-1 rounded hover:bg-gray-100">
+                                                                        <span className="text-xs font-medium text-gray-700">{pair.label}</span>
+                                                                        <div className="flex items-center gap-3 shrink-0">
+                                                                            <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={isOverallSubChecked(formData.permissions || [], pair.read)}
+                                                                                    onChange={() => {
+                                                                                        const next = toggleOverallSubPermission(formData.permissions || [], pair.read);
+                                                                                        setFormData({
+                                                                                            ...formData,
+                                                                                            permissions: next,
+                                                                                            batches: hasOverallBulkWrite(next) ? formData.batches : []
+                                                                                        });
+                                                                                    }}
+                                                                                    className="rounded text-blue-600 focus:ring-blue-500"
+                                                                                />
+                                                                                <span className="text-xs text-gray-600">Read</span>
+                                                                            </label>
+                                                                            <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={isOverallSubChecked(formData.permissions || [], pair.write)}
+                                                                                    onChange={() => {
+                                                                                        const next = toggleOverallSubPermission(formData.permissions || [], pair.write);
+                                                                                        setFormData({
+                                                                                            ...formData,
+                                                                                            permissions: next,
+                                                                                            batches: hasOverallBulkWrite(next) ? formData.batches : []
+                                                                                        });
+                                                                                    }}
+                                                                                    className="rounded text-blue-600 focus:ring-blue-500"
+                                                                                />
+                                                                                <span className="text-xs text-gray-600">Write</span>
+                                                                            </label>
+                                                                        </div>
+                                                                    </div>
+                                                                    {pair.write === 'overall_concession_bulk_write' && roles.find(r => r.name === formData.role)?.bulkLoadBatchRestricted && hasOverallBulkWrite(formData.permissions || []) && (
                                                                         <div className="ml-6 mt-1 mb-1.5 relative">
                                                                             <button
                                                                                 type="button"
@@ -1997,26 +2032,33 @@ const UserManagement = () => {
 
                                                 {/* Sub-Permissions for Overall Concessions */}
                                                 {page.path === '/overall-concessions' && (roleFormData.permissions || []).includes('/overall-concessions') && (
-                                                    <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                                                        {OVERALL_CONCESSION_SUBS.map(sub => (
-                                                            <div key={sub}>
-                                                                <label className="flex items-center space-x-2 cursor-pointer hover:bg-gray-200 p-1 rounded">
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={
-                                                                            (roleFormData.permissions || []).includes(sub)
-                                                                            || (sub === 'overall_concession_requests_write' && (roleFormData.permissions || []).includes('overall_concession_requests'))
-                                                                            || (sub === 'overall_concession_requests_read' && (
-                                                                                (roleFormData.permissions || []).includes('overall_concession_requests_write')
-                                                                                || (roleFormData.permissions || []).includes('overall_concession_requests')
-                                                                            ))
-                                                                        }
-                                                                        onChange={() => handleRoleSubPermissionToggle(sub)}
-                                                                        className="rounded text-blue-600 focus:ring-blue-500"
-                                                                    />
-                                                                    <span className="text-xs text-gray-600">{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
-                                                                </label>
-                                                                {sub === 'overall_concession_bulk' && (roleFormData.permissions || []).includes('overall_concession_bulk') && (
+                                                    <div className="ml-6 mt-1 space-y-1.5 border-l-2 border-gray-200 pl-2">
+                                                        {OVERALL_CONCESSION_PAIRS.map(pair => (
+                                                            <div key={pair.read}>
+                                                                <div className="flex items-center justify-between gap-3 p-1 rounded hover:bg-gray-200">
+                                                                    <span className="text-xs font-medium text-gray-700">{pair.label}</span>
+                                                                    <div className="flex items-center gap-3 shrink-0">
+                                                                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isOverallSubChecked(roleFormData.permissions || [], pair.read)}
+                                                                                onChange={() => handleRoleSubPermissionToggle(pair.read)}
+                                                                                className="rounded text-blue-600 focus:ring-blue-500"
+                                                                            />
+                                                                            <span className="text-xs text-gray-600">Read</span>
+                                                                        </label>
+                                                                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isOverallSubChecked(roleFormData.permissions || [], pair.write)}
+                                                                                onChange={() => handleRoleSubPermissionToggle(pair.write)}
+                                                                                className="rounded text-blue-600 focus:ring-blue-500"
+                                                                            />
+                                                                            <span className="text-xs text-gray-600">Write</span>
+                                                                        </label>
+                                                                    </div>
+                                                                </div>
+                                                                {pair.write === 'overall_concession_bulk_write' && hasOverallBulkWrite(roleFormData.permissions || []) && (
                                                                     <div className="ml-6 my-1 p-2 rounded bg-gray-100 border border-gray-200">
                                                                         <p className="text-[11px] font-semibold text-gray-700 mb-1">Batch Restriction for Bulk Load?</p>
                                                                         <div className="flex items-center gap-4 text-xs">
@@ -2336,13 +2378,7 @@ const UserManagement = () => {
                                                                 <div className="mt-1.5 ml-2 space-y-1">
                                                                     {OVERALL_CONCESSION_SUBS.map(sub => {
                                                                         const perms = viewPermissionsModal.user.permissions || [];
-                                                                        const shown =
-                                                                            perms.includes(sub)
-                                                                            || (sub === 'overall_concession_requests_write' && perms.includes('overall_concession_requests'))
-                                                                            || (sub === 'overall_concession_requests_read' && (
-                                                                                perms.includes('overall_concession_requests_write')
-                                                                                || perms.includes('overall_concession_requests')
-                                                                            ));
+                                                                        const shown = isOverallSubChecked(perms, sub);
                                                                         return shown ? (
                                                                             <div key={sub} className="flex items-center gap-1.5 text-[10px] text-gray-600">
                                                                                 <span className="text-green-600">✓</span>
