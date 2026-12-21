@@ -1828,7 +1828,7 @@ const saveBulkData = async (req, res) => {
                         transactionType: 'DEBIT',
                         studentYear: { $in: [sYear, nYear, String(nYear), Number(sYear)] },
                         $or: [
-                            { collectedByName: 'System Bulk Upload' },
+                            { collectedByName: { $in: ['System Bulk Upload', 'BULK UPLOAD'] } },
                             { remarks: /^Bulk Payment|^Bulk Upload/i }
                         ]
                     });
@@ -1849,8 +1849,8 @@ const saveBulkData = async (req, res) => {
                             remarks: p.remarks || `Bulk Upload - Yr ${sYear}`,
                             studentYear: sYear,
                             semester: p.semester || 1, // Include Semester!
-                            collectedBy: user,
-                            collectedByName: 'System Bulk Upload'
+                            collectedBy: 'BULK_UPLOAD',
+                            collectedByName: 'BULK UPLOAD'
                         });
                     }
                 });

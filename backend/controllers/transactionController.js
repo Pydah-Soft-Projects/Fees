@@ -452,6 +452,13 @@ const mapTransactionCashiers = async (transactions) => {
     const list = Array.isArray(transactions) ? transactions : [transactions];
     list.forEach(tx => {
       const cbStr = String(tx.collectedBy || '').trim();
+      const cbnLower = String(tx.collectedByName || '').trim().toLowerCase();
+
+      if (cbStr === 'BULK_UPLOAD' || cbnLower === 'system bulk upload' || cbnLower === 'bulk upload') {
+        tx.collectedBy = 'BULK_UPLOAD';
+        tx.collectedByName = 'BULK UPLOAD';
+        return;
+      }
       
       if (userIdMap[cbStr]) {
         tx.collectedBy = userIdMap[cbStr];

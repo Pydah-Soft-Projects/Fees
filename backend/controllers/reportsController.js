@@ -248,8 +248,15 @@ const getTransactionReports = async (req, res) => {
         const mapCashierInfo = (tx) => {
             const cb = String(tx.collectedBy || '').trim();
             const cbn = String(tx.collectedByName || '').trim();
+            const cbnLower = cbn.toLowerCase();
 
-            const matchedUser = sessionMap[cb] || idMap[cb] || usernameMap[cb.toLowerCase()] || (cbn ? nameMap[cbn.toLowerCase()] : null);
+            if (cb === 'BULK_UPLOAD' || cbnLower === 'system bulk upload' || cbnLower === 'bulk upload') {
+                tx.collectedBy = 'BULK_UPLOAD';
+                tx.collectedByName = 'BULK UPLOAD';
+                return;
+            }
+
+            const matchedUser = sessionMap[cb] || idMap[cb] || usernameMap[cb.toLowerCase()] || (cbn ? nameMap[cbnLower] : null);
             if (matchedUser) {
                 tx.collectedBy = matchedUser.username || cb;
                 tx.collectedByName = matchedUser.name || cbn || matchedUser.username;
