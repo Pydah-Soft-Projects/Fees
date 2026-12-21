@@ -86,6 +86,21 @@ const renderTemplate = async (templateName, data) => {
 
         const settings = await Setting.findOne().lean();
 
+        const printOverrides = {};
+        if (data.printType === 'NORMAL' || data.printType === 'THERMAL') {
+            printOverrides.printType = data.printType;
+        }
+        if (data.paperSize === 'A4' || data.paperSize === 'A5') {
+            printOverrides.paperSize = data.paperSize;
+        }
+        if (data.thermalPaperWidth === '80mm' || data.thermalPaperWidth === '58mm') {
+            printOverrides.thermalPaperWidth = data.thermalPaperWidth;
+        }
+        const parsedCopies = Number(data.copiesPerPage);
+        if (parsedCopies === 1 || parsedCopies === 2) {
+            printOverrides.copiesPerPage = parsedCopies;
+        }
+
         // Render React Component to Static Markup
         try { delete require.cache[require.resolve('../../frontend/src/components/ReceiptTemplate')]; } catch (e) {}
         const DynamicReceiptTemplate = require('../../frontend/src/components/ReceiptTemplate').default;
@@ -95,7 +110,7 @@ const renderTemplate = async (templateName, data) => {
             relatedTransactions: transactionsList,
             student: studentInfo,
             totalDue: 0,
-            settings: { ...(settings || {}), publicOrigin: data.publicOrigin || '' }
+            settings: { ...(settings || {}), ...printOverrides, publicOrigin: data.publicOrigin || '' }
         });
 
         renderedMarkup = ReactDOMServer.renderToStaticMarkup(element);
