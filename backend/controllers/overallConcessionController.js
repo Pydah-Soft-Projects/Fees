@@ -161,20 +161,19 @@ const getOverallConcessions = async (req, res) => {
             );
 
             // Group candidate structures by feeHeadId + studentYear + semester
-            // Prefer exact category match over fallback (REGULAR / CONV)
+            // Strictly match the student's quota (stud_type), preferring branch-specific over 'ALL'
             const structMap = new Map();
             candidateStructures.forEach(fs => {
                 const fsCat = (fs.category || 'Regular').trim().toUpperCase();
-                const isExactCat = fsCat === studentCat;
-                const isFallback = fsCat === 'REGULAR' || fsCat === 'CONV';
-                if (!isExactCat && !isFallback) return;
+                if (fsCat !== studentCat) return;
 
+                const isExactBranch = Boolean(s.branch && fs.branch === s.branch);
                 const fhId = (fs.feeHead?._id || fs.feeHead || '').toString();
                 const semKey = fs.semester ?? 'Y';
                 const key = `${fhId}_${fs.studentYear}_${semKey}`;
 
-                if (!structMap.has(key) || (isExactCat && !structMap.get(key).isExact)) {
-                    structMap.set(key, { fs, isExact: isExactCat });
+                if (!structMap.has(key) || (isExactBranch && !structMap.get(key).isExactBranch)) {
+                    structMap.set(key, { fs, isExactBranch });
                 }
             });
 
