@@ -846,7 +846,7 @@ const createProceeding = async (req, res) => {
         if (allowedColleges && headerCollege !== 'Multiple' && !allowedColleges.includes(headerCollege)) {
             return res.status(403).json({ message: `Forbidden: No permission for college: ${headerCollege}` });
         }
-        if (allowedCourses && headerCourse !== 'Multiple' && !allowedCourses.includes(`${headerCollege}|${headerCourse}`)) {
+        if (headerCollege !== 'Multiple' && headerCourse !== 'Multiple' && !isCoursePairPermitted(allowedCoursePairs, headerCollege, headerCourse)) {
             return res.status(403).json({ message: `Forbidden: No permission for course: ${headerCourse}` });
         }
 
