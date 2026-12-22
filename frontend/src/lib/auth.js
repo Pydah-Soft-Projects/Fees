@@ -23,6 +23,7 @@ export const APP_ROUTES = [
   '/user-profile',
   '/proceedings',
   '/transaction-dates',
+  '/tally-integration',
 ];
 
 const ROUTE_SET = new Set(APP_ROUTES);

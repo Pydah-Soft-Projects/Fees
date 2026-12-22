@@ -106,6 +106,10 @@ const API_ACCESS_RULES = [
     permissions: ['/reminders'],
   },
   {
+    prefix: '/api/tally',
+    permissions: ['/tally-integration'],
+  },
+  {
     prefix: '/api/students',
     permissions: [
       '/students',

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import {
+  ArrowLeftRight,
   BadgeCheck,
   Bell,
   CalendarDays,
@@ -281,6 +282,7 @@ const Sidebar = ({
           }))
         },
         { id: 'payment_config', name: 'Payment Config', path: '/payment-config', icon: CreditCard, iconClass: 'icon-paymentconfig' },
+        { id: 'tally_integration', name: 'Tally Integration', path: '/tally-integration', icon: ArrowLeftRight, iconClass: 'icon-reports' },
         {
           id: 'settings',
           name: 'Settings',

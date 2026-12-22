@@ -141,6 +141,7 @@ protectedApi.use('/proceedings', require('./routes/proceedingRoutes'));
 protectedApi.use('/concession-approvers', require('./routes/approverRoutes'));
 protectedApi.use('/overall-concessions', require('./routes/overallConcessionRoutes'));
 protectedApi.use('/admissions', require('./routes/admissionsRoutes'));
+protectedApi.use('/tally', require('./routes/tallyRoutes'));
 
 app.use('/api', protectedApi);
 

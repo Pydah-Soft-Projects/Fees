@@ -28,6 +28,7 @@ import Reports from './pages/Reports';
 import DueReports from './pages/DueReports';
 import VerifyReceipt from './pages/VerifyReceipt';
 import TransactionDateModification from './pages/TransactionDateModification';
+const TallyIntegration = lazy(() => import('./pages/TallyIntegration'));
 import useSessionGuard from './lib/useSessionGuard';
 import SessionDisplacedModal from './components/SessionDisplacedModal';
 import PortalSwitcher from './components/PortalSwitcher';
@@ -170,6 +171,7 @@ function App() {
           <Route path="/proceedings" element={<ProtectedRoute><Proceedings /></ProtectedRoute>} />
           <Route path="/proceedings-analytics" element={<ProtectedRoute><ProceedingsAnalytics /></ProtectedRoute>} />
           <Route path="/transaction-dates" element={<ProtectedRoute><TransactionDateModification /></ProtectedRoute>} />
+          <Route path="/tally-integration" element={<ProtectedRoute><TallyIntegration /></ProtectedRoute>} />
           {/* Catch-all: Redirect unknown or malformed paths (e.g. /dashboard/dashboard:full) to /dashboard */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
