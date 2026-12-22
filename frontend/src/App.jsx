@@ -91,6 +91,16 @@ const ProtectedRoute = ({ children }) => {
     }
   }
 
+  // Fee Configuration: allow page path OR any fee_config_* sub-tab capability
+  if (location.pathname === '/fee-config') {
+    const canAccessFeeConfig =
+      permissions.includes('/fee-config')
+      || rawPermissions.some(p => typeof p === 'string' && p.startsWith('fee_config_'));
+    if (canAccessFeeConfig) {
+      return children;
+    }
+  }
+
   // Check if user has permission for the current path
   const hasPermission = permissions.includes(location.pathname) || rawPermissions.includes(location.pathname);
   if (!hasPermission) {

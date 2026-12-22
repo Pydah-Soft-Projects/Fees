@@ -175,6 +175,60 @@ const UserManagement = () => {
         perms.includes('overall_concession_bulk_write') || perms.includes('overall_concession_bulk')
     );
 
+    const FEE_CONFIG_SUBS = [
+        'fee_config_heads_read',
+        'fee_config_heads_write',
+        'fee_config_groups_read',
+        'fee_config_groups_write',
+        'fee_config_definitions_read',
+        'fee_config_definitions_write',
+        'fee_config_latefees_read',
+        'fee_config_latefees_write',
+    ];
+    const FEE_CONFIG_SUB_LABELS = {
+        fee_config_heads_read: 'Fee Heads (Read)',
+        fee_config_heads_write: 'Fee Heads (Write)',
+        fee_config_groups_read: 'Fee Groups (Read)',
+        fee_config_groups_write: 'Fee Groups (Write)',
+        fee_config_definitions_read: 'Fee Structures (Read)',
+        fee_config_definitions_write: 'Fee Structures (Write)',
+        fee_config_latefees_read: 'Late Fees (Read)',
+        fee_config_latefees_write: 'Late Fees (Write)',
+    };
+    const FEE_CONFIG_PAIRS = [
+        { label: 'Fee Heads', read: 'fee_config_heads_read', write: 'fee_config_heads_write' },
+        { label: 'Fee Groups', read: 'fee_config_groups_read', write: 'fee_config_groups_write' },
+        { label: 'Fee Structures', read: 'fee_config_definitions_read', write: 'fee_config_definitions_write' },
+        { label: 'Late Fees', read: 'fee_config_latefees_read', write: 'fee_config_latefees_write' },
+    ];
+    const isFeeConfigSubChecked = (perms = [], sub) => {
+        if (perms.includes(sub)) return true;
+        const pair = FEE_CONFIG_PAIRS.find(p => p.read === sub || p.write === sub);
+        if (!pair) return false;
+        if (sub === pair.read) return perms.includes(pair.write);
+        return false;
+    };
+    const toggleFeeConfigSubPermission = (perms = [], sub) => {
+        const pair = FEE_CONFIG_PAIRS.find(p => p.read === sub || p.write === sub);
+        if (!pair) {
+            return perms.includes(sub) ? perms.filter(p => p !== sub) : [...perms, sub];
+        }
+        const has = perms.includes(sub);
+        let next = [...perms];
+        if (has) {
+            next = next.filter(p => p !== sub);
+            if (sub === pair.read) {
+                next = next.filter(p => p !== pair.write);
+            }
+        } else {
+            next.push(sub);
+            if (sub === pair.write && !next.includes(pair.read)) {
+                next.push(pair.read);
+            }
+        }
+        return next;
+    };
+
     const PROCEEDINGS_SUBS = [
         'proceedings_view',
         'proceedings_edit',
@@ -555,6 +609,9 @@ const UserManagement = () => {
             if (path === '/overall-concessions') {
                 currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && !OVERALL_CONCESSION_LEGACY.includes(p));
             }
+            if (path === '/fee-config') {
+                currentPermissions = currentPermissions.filter(p => !FEE_CONFIG_SUBS.includes(p));
+            }
         } else {
             currentPermissions = [...currentPermissions, path];
             if (path === '/fee-collection') {
@@ -577,6 +634,9 @@ const UserManagement = () => {
             if (path === '/overall-concessions') {
                 if (!currentPermissions.includes('overall_concession_view_read')) currentPermissions.push('overall_concession_view_read');
             }
+            if (path === '/fee-config') {
+                if (!FEE_CONFIG_SUBS.some(p => currentPermissions.includes(p))) currentPermissions.push('fee_config_heads_read');
+            }
         }
         setRoleFormData(prev => ({
             ...prev,
@@ -589,6 +649,8 @@ const UserManagement = () => {
         let currentPermissions = roleFormData.permissions || [];
         if (OVERALL_CONCESSION_SUBS.includes(permission)) {
             currentPermissions = toggleOverallSubPermission(currentPermissions, permission);
+        } else if (FEE_CONFIG_SUBS.includes(permission)) {
+            currentPermissions = toggleFeeConfigSubPermission(currentPermissions, permission);
         } else {
             currentPermissions = currentPermissions.includes(permission)
                 ? currentPermissions.filter(p => p !== permission)
@@ -1548,6 +1610,9 @@ const UserManagement = () => {
                                                                         if (path === '/overall-concessions') {
                                                                             currentPermissions = currentPermissions.filter(p => !OVERALL_CONCESSION_SUBS.includes(p) && !OVERALL_CONCESSION_LEGACY.includes(p));
                                                                         }
+                                                                        if (path === '/fee-config') {
+                                                                            currentPermissions = currentPermissions.filter(p => !FEE_CONFIG_SUBS.includes(p));
+                                                                        }
                                                                     } else {
                                                                         currentPermissions = [...currentPermissions, path];
                                                                         if (path === '/fee-collection') {
@@ -1573,6 +1638,9 @@ const UserManagement = () => {
                                                                         }
                                                                         if (path === '/overall-concessions') {
                                                                             if (!currentPermissions.includes('overall_concession_view_read')) currentPermissions.push('overall_concession_view_read');
+                                                                        }
+                                                                        if (path === '/fee-config') {
+                                                                            if (!FEE_CONFIG_SUBS.some(p => currentPermissions.includes(p))) currentPermissions.push('fee_config_heads_read');
                                                                         }
                                                                     }
                                                                     setFormData({ ...formData, permissions: currentPermissions });
@@ -1740,6 +1808,43 @@ const UserManagement = () => {
                                                                             )}
                                                                         </div>
                                                                     )}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+
+                                                    {/* Sub-Permissions for Fee Configuration */}
+                                                    {page.path === '/fee-config' && (formData.permissions || []).includes('/fee-config') && (
+                                                        <div className="ml-6 mt-1 space-y-1.5 border-l-2 border-gray-200 pl-2">
+                                                            {FEE_CONFIG_PAIRS.map(pair => (
+                                                                <div key={pair.read} className="flex items-center justify-between gap-3 p-1 rounded hover:bg-gray-100">
+                                                                    <span className="text-xs font-medium text-gray-700">{pair.label}</span>
+                                                                    <div className="flex items-center gap-3 shrink-0">
+                                                                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isFeeConfigSubChecked(formData.permissions || [], pair.read)}
+                                                                                onChange={() => setFormData({
+                                                                                    ...formData,
+                                                                                    permissions: toggleFeeConfigSubPermission(formData.permissions || [], pair.read)
+                                                                                })}
+                                                                                className="rounded text-blue-600 focus:ring-blue-500"
+                                                                            />
+                                                                            <span className="text-xs text-gray-600">Read</span>
+                                                                        </label>
+                                                                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isFeeConfigSubChecked(formData.permissions || [], pair.write)}
+                                                                                onChange={() => setFormData({
+                                                                                    ...formData,
+                                                                                    permissions: toggleFeeConfigSubPermission(formData.permissions || [], pair.write)
+                                                                                })}
+                                                                                className="rounded text-blue-600 focus:ring-blue-500"
+                                                                            />
+                                                                            <span className="text-xs text-gray-600">Write</span>
+                                                                        </label>
+                                                                    </div>
                                                                 </div>
                                                             ))}
                                                         </div>
@@ -2090,6 +2195,37 @@ const UserManagement = () => {
                                                     </div>
                                                 )}
 
+                                                {/* Sub-Permissions for Fee Configuration */}
+                                                {page.path === '/fee-config' && (roleFormData.permissions || []).includes('/fee-config') && (
+                                                    <div className="ml-6 mt-1 space-y-1.5 border-l-2 border-gray-200 pl-2">
+                                                        {FEE_CONFIG_PAIRS.map(pair => (
+                                                            <div key={pair.read} className="flex items-center justify-between gap-3 p-1 rounded hover:bg-gray-200">
+                                                                <span className="text-xs font-medium text-gray-700">{pair.label}</span>
+                                                                <div className="flex items-center gap-3 shrink-0">
+                                                                    <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={isFeeConfigSubChecked(roleFormData.permissions || [], pair.read)}
+                                                                            onChange={() => handleRoleSubPermissionToggle(pair.read)}
+                                                                            className="rounded text-blue-600 focus:ring-blue-500"
+                                                                        />
+                                                                        <span className="text-xs text-gray-600">Read</span>
+                                                                    </label>
+                                                                    <label className="flex items-center space-x-1.5 cursor-pointer">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={isFeeConfigSubChecked(roleFormData.permissions || [], pair.write)}
+                                                                            onChange={() => handleRoleSubPermissionToggle(pair.write)}
+                                                                            className="rounded text-blue-600 focus:ring-blue-500"
+                                                                        />
+                                                                        <span className="text-xs text-gray-600">Write</span>
+                                                                    </label>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+
                                                 {/* Sub-Permissions for Concessions */}
                                                 {page.path === '/concessions' && (roleFormData.permissions || []).includes('/concessions') && (
                                                     <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
@@ -2383,6 +2519,21 @@ const UserManagement = () => {
                                                                             <div key={sub} className="flex items-center gap-1.5 text-[10px] text-gray-600">
                                                                                 <span className="text-green-600">✓</span>
                                                                                 <span>{OVERALL_CONCESSION_SUB_LABELS[sub]}</span>
+                                                                            </div>
+                                                                        ) : null;
+                                                                    })}
+                                                                </div>
+                                                            )}
+
+                                                            {page.path === '/fee-config' && (
+                                                                <div className="mt-1.5 ml-2 space-y-1">
+                                                                    {FEE_CONFIG_SUBS.map(sub => {
+                                                                        const perms = viewPermissionsModal.user.permissions || [];
+                                                                        const shown = isFeeConfigSubChecked(perms, sub);
+                                                                        return shown ? (
+                                                                            <div key={sub} className="flex items-center gap-1.5 text-[10px] text-gray-600">
+                                                                                <span className="text-green-600">✓</span>
+                                                                                <span>{FEE_CONFIG_SUB_LABELS[sub]}</span>
                                                                             </div>
                                                                         ) : null;
                                                                     })}

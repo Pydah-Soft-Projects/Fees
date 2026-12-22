@@ -3,6 +3,8 @@ const FeeStructure = require('../models/FeeStructure');
 const StudentFee = require('../models/StudentFee');
 const Transaction = require('../models/Transaction');
 const db = require('../config/sqlDb');
+const collegeScope = require('../utils/collegeScope');
+const courseScope = require('../utils/courseScope');
 const DefaultLateFeeConfig = require('../models/DefaultLateFeeConfig');
 const ServiceLateFeeConfig = require('../models/ServiceLateFeeConfig');
 const {
@@ -172,7 +174,20 @@ const buildStudentTermAllocation = async (studentId, struct, cutoffDate = null) 
 // @route   GET /api/late-fees/config
 const getConfigs = async (req, res) => {
   try {
-    const configs = await LateFeeConfig.find().populate('feeHead', 'name code');
+    const collegeResult = await collegeScope.resolveCollegeScope({ user: req.user });
+    if (!collegeResult.allowed) return res.json([]);
+
+    const courseResult = await courseScope.resolveCourseScope({
+      user: req.user,
+      collegeIds: collegeResult.collegeIds
+    });
+    if (!courseResult.allowed) return res.json([]);
+
+    const filter = {};
+    if (collegeResult.collegeNames.length > 0) filter.college = { $in: collegeResult.collegeNames };
+    if (courseResult.courseNames.length > 0) filter.course = { $in: courseResult.courseNames };
+
+    const configs = await LateFeeConfig.find(filter).populate('feeHead', 'name code');
     res.json(configs);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching late fee configurations', error: error.message });
@@ -187,6 +202,14 @@ const saveConfig = async (req, res) => {
 
     if (!college || !course || !batch || !studentYear || !feeHead || !termMappings || termMappings.length === 0) {
       return res.status(400).json({ message: 'Missing required fields' });
+    }
+
+    const collegeResult = await collegeScope.resolveCollegeScope({ user: req.user, college });
+    const courseResult = collegeResult.allowed
+      ? await courseScope.resolveCourseScope({ user: req.user, course, collegeIds: collegeResult.collegeIds })
+      : { allowed: false };
+    if (!collegeResult.allowed || !courseResult.allowed) {
+      return res.status(403).json({ message: 'You do not have permission for this college or course' });
     }
 
     if (_id) {
@@ -209,6 +232,17 @@ const saveConfig = async (req, res) => {
 // @route   DELETE /api/late-fees/config/:id
 const deleteConfig = async (req, res) => {
   try {
+    const existing = await LateFeeConfig.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Configuration not found' });
+
+    const collegeResult = await collegeScope.resolveCollegeScope({ user: req.user, college: existing.college });
+    const courseResult = collegeResult.allowed
+      ? await courseScope.resolveCourseScope({ user: req.user, course: existing.course, collegeIds: collegeResult.collegeIds })
+      : { allowed: false };
+    if (!collegeResult.allowed || !courseResult.allowed) {
+      return res.status(403).json({ message: 'You do not have permission for this college or course' });
+    }
+
     await LateFeeConfig.findByIdAndDelete(req.params.id);
     res.json({ message: 'Configuration removed' });
   } catch (error) {

@@ -103,10 +103,10 @@ const Sidebar = ({
   ];
 
   const FEE_CONFIG_SUB_ITEMS = [
-    { name: 'Fee Heads',      hash: 'heads' },
-    { name: 'Fee Groups',     hash: 'groups' },
-    { name: 'Fee Structures', hash: 'definitions' },
-    { name: 'Late Fees',      hash: 'latefees' },
+    { name: 'Fee Heads',      hash: 'heads',       perm: 'heads' },
+    { name: 'Fee Groups',     hash: 'groups',      perm: 'groups' },
+    { name: 'Fee Structures', hash: 'definitions', perm: 'definitions' },
+    { name: 'Late Fees',      hash: 'latefees',    perm: 'latefees' },
   ];
 
   const PROCEEDINGS_SUB_ITEMS = [
@@ -186,6 +186,26 @@ const Sidebar = ({
     if (sub.perm === 'list') return canListProceedings;
     return canViewProceedings;
   });
+
+  const FEE_CONFIG_SUBS = [
+    'fee_config_heads_read',
+    'fee_config_heads_write',
+    'fee_config_groups_read',
+    'fee_config_groups_write',
+    'fee_config_definitions_read',
+    'fee_config_definitions_write',
+    'fee_config_latefees_read',
+    'fee_config_latefees_write',
+  ];
+  const hasFeeConfigSub = FEE_CONFIG_SUBS.some(p => permissions.includes(p));
+  const hasFeeConfigLegacyFull = permissions.includes('/fee-config') && !hasFeeConfigSub;
+  const canViewFeeConfig = isSuperadmin || permissions.includes('/fee-config') || hasFeeConfigSub;
+  const visibleFeeConfigSubs = FEE_CONFIG_SUB_ITEMS.filter(sub => (
+    isSuperadmin
+    || hasFeeConfigLegacyFull
+    || permissions.includes(`fee_config_${sub.perm}_read`)
+    || permissions.includes(`fee_config_${sub.perm}_write`)
+  ));
 
   // Proceedings pending background auto-transaction alert polling
   const [hasPendingProceedingTxns, setHasPendingProceedingTxns] = useState(false);
@@ -274,10 +294,10 @@ const Sidebar = ({
           isExpanded: feeConfigExpanded,
           setExpanded: setFeeConfigExpanded,
           isActive: isFeeConfigActive,
-          subItems: FEE_CONFIG_SUB_ITEMS.map(sub => ({
+          subItems: (visibleFeeConfigSubs.length > 0 ? visibleFeeConfigSubs : FEE_CONFIG_SUB_ITEMS).map((sub, idx, arr) => ({
             name: sub.name,
             to: `/fee-config#${sub.hash}`,
-            isActive: isFeeConfigActive && (location.hash === `#${sub.hash}` || (!location.hash && sub.hash === 'heads'))
+            isActive: isFeeConfigActive && (location.hash === `#${sub.hash}` || (!location.hash && idx === 0 && arr.length > 0))
           }))
         },
         { id: 'payment_config', name: 'Payment Config', path: '/payment-config', icon: CreditCard, iconClass: 'icon-paymentconfig' },
@@ -333,6 +353,7 @@ const Sidebar = ({
     if (item.path === '/dashboard' || item.id === 'dashboard') return true;
     if (item.path === '/proceedings' || item.id === 'proceedings') return canViewProceedings;
     if (item.path === '/overall-concessions' || item.id === 'overall_concessions') return canViewOverallConcessions;
+    if (item.path === '/fee-config' || item.id === 'fee_config') return canViewFeeConfig;
     if (item.path === '/transaction-dates' || item.id === 'transaction_dates') {
       return permissions.includes('/transaction-dates') || permissions.includes('transaction_date_change');
     }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import api from '../lib/api';
+import { getStoredUser } from '../lib/auth';
 import { Pencil, Trash2, Calendar, ChevronRight, ChevronDown, ChevronUp, AlertTriangle, RefreshCw, ToggleLeft, ToggleRight, BookOpen, Settings, ArrowRight, CheckCircle2, Info, Clock, Database, AlertCircle, ShieldAlert, Layers } from 'lucide-react';
 import Sidebar from './Sidebar';
 import FeeConfigPrintButton from '../components/FeeConfigPrintButton';
@@ -13,9 +14,57 @@ const FeeConfiguration = () => {
     const location = useLocation();
     const VALID_TABS = ['heads', 'groups', 'definitions', 'latefees'];
 
+    const storedUser = getStoredUser() || {};
+    const userRole = String(storedUser.role || '').trim().toLowerCase();
+    const isAdminRole = userRole === 'superadmin' || userRole === 'admin';
+    const userPermissions = Array.isArray(storedUser.permissions) ? storedUser.permissions : [];
+    const FEE_CONFIG_SUBS = [
+        'fee_config_heads_read',
+        'fee_config_heads_write',
+        'fee_config_groups_read',
+        'fee_config_groups_write',
+        'fee_config_definitions_read',
+        'fee_config_definitions_write',
+        'fee_config_latefees_read',
+        'fee_config_latefees_write',
+    ];
+    const hasFeeConfigPath = userPermissions.includes('/fee-config');
+    const hasAnyFeeConfigSub = FEE_CONFIG_SUBS.some(p => userPermissions.includes(p));
+    const hasFeeConfigLegacyFull = hasFeeConfigPath && !hasAnyFeeConfigSub;
+
+    const canHeadsWrite = isAdminRole || hasFeeConfigLegacyFull || userPermissions.includes('fee_config_heads_write');
+    const canHeadsRead = canHeadsWrite || userPermissions.includes('fee_config_heads_read');
+    const canGroupsWrite = isAdminRole || hasFeeConfigLegacyFull || userPermissions.includes('fee_config_groups_write');
+    const canGroupsRead = canGroupsWrite || userPermissions.includes('fee_config_groups_read');
+    const canDefinitionsWrite = isAdminRole || hasFeeConfigLegacyFull || userPermissions.includes('fee_config_definitions_write');
+    const canDefinitionsRead = canDefinitionsWrite || userPermissions.includes('fee_config_definitions_read');
+    const canLateFeesWrite = isAdminRole || hasFeeConfigLegacyFull || userPermissions.includes('fee_config_latefees_write');
+    const canLateFeesRead = canLateFeesWrite || userPermissions.includes('fee_config_latefees_read');
+
+    const canAccessTab = (tabId) => {
+        if (tabId === 'heads') return canHeadsRead;
+        if (tabId === 'groups') return canGroupsRead;
+        if (tabId === 'definitions') return canDefinitionsRead;
+        if (tabId === 'latefees') return canLateFeesRead;
+        return false;
+    };
+
+    const getFirstAllowedTab = () => {
+        if (canHeadsRead) return 'heads';
+        if (canGroupsRead) return 'groups';
+        if (canDefinitionsRead) return 'definitions';
+        if (canLateFeesRead) return 'latefees';
+        return 'heads';
+    };
+
+    const hasAnyFeeConfigAccess = canHeadsRead || canGroupsRead || canDefinitionsRead || canLateFeesRead;
+
     const getTabFromHash = (hash) => {
         const cleaned = (hash || '').replace('#', '');
-        return VALID_TABS.includes(cleaned) ? cleaned : 'heads';
+        if (VALID_TABS.includes(cleaned) && canAccessTab(cleaned)) {
+            return cleaned;
+        }
+        return getFirstAllowedTab();
     };
 
     const [activeTab, setActiveTab] = useState(() => getTabFromHash(location.hash));
@@ -23,9 +72,10 @@ const FeeConfiguration = () => {
     useEffect(() => {
         const tab = getTabFromHash(location.hash);
         setActiveTab(tab);
-    }, [location.hash]);
+    }, [location.hash, canHeadsRead, canGroupsRead, canDefinitionsRead, canLateFeesRead]);
 
     const handleTabChange = (tabId) => {
+        if (!canAccessTab(tabId)) return;
         setActiveTab(tabId);
         window.location.hash = tabId;
     };
@@ -1728,6 +1778,7 @@ const FeeConfiguration = () => {
                     )}
                     {activeTab === 'definitions' && (
                         <div className="flex items-center gap-3 shrink-0 self-start sm:self-auto">
+                            {canDefinitionsWrite && (
                             <button
                                 type="button"
                                 onClick={handleOpenCreateWizard}
@@ -1736,6 +1787,7 @@ const FeeConfiguration = () => {
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>
                                 Create Fee Structure
                             </button>
+                            )}
                             <FeeConfigPrintButton
                                 variant="structures"
                                 data={{
@@ -1822,9 +1874,17 @@ const FeeConfiguration = () => {
 
                 {message && <div className="p-3 bg-green-50 text-green-700 rounded mb-4 border border-green-200">{message}</div>}
 
+                {!hasAnyFeeConfigAccess ? (
+                    <div className="bg-white border border-red-200 text-red-700 rounded-xl p-8 text-center">
+                        <h2 className="text-lg font-bold mb-1">Access Denied</h2>
+                        <p className="text-sm text-gray-600">You do not have permission to view any Fee Configuration tabs.</p>
+                    </div>
+                ) : (
+                <>
                 {/* --- TAB 1: HEADS --- */}
-                {activeTab === 'heads' && (
+                {activeTab === 'heads' && canHeadsRead && (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        {canHeadsWrite && (
                         <div className="bg-white p-5 rounded-lg shadow-sm border border-gray-100 h-fit">
                             <div className="flex justify-between items-center mb-3">
                                 <h2 className="font-semibold text-gray-800">{editHeadId ? 'Edit Fee Head' : 'Add Fee Head'}</h2>
@@ -1841,7 +1901,8 @@ const FeeConfiguration = () => {
                                 </button>
                             </form>
                         </div>
-                        <div className="md:col-span-2 bg-white p-5 rounded-lg shadow-sm">
+                        )}
+                        <div className={`${canHeadsWrite ? 'md:col-span-2' : 'md:col-span-3'} bg-white p-5 rounded-lg shadow-sm`}>
                             <div className="flex justify-between items-center mb-3">
                                 <h2 className="font-semibold text-gray-800">Existing Heads</h2>
                                 <FeeConfigPrintButton
@@ -1851,7 +1912,7 @@ const FeeConfiguration = () => {
                                     disabled={feeHeads.length === 0}
                                 />
                             </div>
-                            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50"><tr><th className="p-2">Name</th><th className="p-2">Code</th><th className="p-2">Desc</th><th className="p-2">Status</th><th className="p-2 text-right">Action</th></tr></thead>
+                            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50"><tr><th className="p-2">Name</th><th className="p-2">Code</th><th className="p-2">Desc</th><th className="p-2">Status</th>{canHeadsWrite && <th className="p-2 text-right">Action</th>}</tr></thead>
                                 <tbody>{feeHeads.map(h => (
                                     <tr key={h._id} className="border-t hover:bg-gray-50">
                                         <td className="p-2 font-medium">{h.name}</td>
@@ -1862,12 +1923,14 @@ const FeeConfiguration = () => {
                                                 {h.isActive !== false ? 'Active' : 'Inactive'}
                                             </span>
                                         </td>
+                                        {canHeadsWrite && (
                                         <td className="p-2 text-right space-x-2 flex justify-end">
                                             <button onClick={() => handleEditHead(h)} className="text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 p-2 rounded transition" title="Edit"><Pencil size={16} /></button>
                                             <button onClick={() => toggleHeadActive(h)} className={`p-2 rounded transition ${h.isActive !== false ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-green-600 bg-green-50 hover:bg-green-100'}`} title={h.isActive !== false ? 'Deactivate' : 'Activate'}>
                                                 {h.isActive !== false ? <ToggleLeft size={16} /> : <ToggleRight size={16} />}
                                             </button>
                                         </td>
+                                        )}
                                     </tr>
                                 ))}</tbody></table></div>
                         </div>
@@ -1875,9 +1938,10 @@ const FeeConfiguration = () => {
                 )}
 
                 {/* --- TAB 1B: FEE GROUPS --- */}
-                {activeTab === 'groups' && (
+                {activeTab === 'groups' && canGroupsRead && (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6 animate-in fade-in duration-200">
                         {/* Group Add/Edit Panel */}
+                        {canGroupsWrite && (
                         <div className="bg-white p-5 rounded-lg shadow-sm border border-gray-100 h-fit">
                             <div className="flex justify-between items-center mb-3">
                                 <h2 className="font-semibold text-gray-800">{editGroupId ? 'Edit Fee Group' : 'Add Fee Group'}</h2>
@@ -1987,9 +2051,10 @@ const FeeConfiguration = () => {
                                 </button>
                             </form>
                         </div>
+                        )}
 
                         {/* Existing Groups Table */}
-                        <div className="md:col-span-2 bg-white p-5 rounded-lg shadow-sm border border-gray-100">
+                        <div className={`${canGroupsWrite ? 'md:col-span-2' : 'md:col-span-3'} bg-white p-5 rounded-lg shadow-sm border border-gray-100`}>
                             <div className="flex justify-between items-center mb-3">
                                 <h2 className="font-semibold text-gray-800">Existing Fee Groups</h2>
                                 <FeeConfigPrintButton
@@ -2009,7 +2074,7 @@ const FeeConfiguration = () => {
                                                 <th className="p-3 w-1/4">Name / Code</th>
                                                 <th className="p-3 w-1/4">Description</th>
                                                 <th className="p-3 w-2/5">Included Fee Heads</th>
-                                                <th className="p-3 text-right">Action</th>
+                                                {canGroupsWrite && <th className="p-3 text-right">Action</th>}
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
@@ -2030,6 +2095,7 @@ const FeeConfiguration = () => {
                                                             {(!g.feeHeads || g.feeHeads.length === 0) && <span className="text-xs text-gray-400 italic">None</span>}
                                                         </div>
                                                     </td>
+                                                    {canGroupsWrite && (
                                                     <td className="p-3 text-right">
                                                         <div className="flex justify-end gap-2">
                                                             <button 
@@ -2048,6 +2114,7 @@ const FeeConfiguration = () => {
                                                             </button>
                                                         </div>
                                                     </td>
+                                                    )}
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -2059,7 +2126,7 @@ const FeeConfiguration = () => {
                 )}
 
                 {/* --- TAB 2: DEFINITIONS --- */}
-                {activeTab === 'definitions' && (
+                {activeTab === 'definitions' && canDefinitionsRead && (
                     <div className="space-y-6">
                         {/* Full-width Fee Templates Table Card */}
                         <div className="w-full bg-white p-5 md:p-6 rounded-xl shadow-sm border border-gray-100">
@@ -2140,7 +2207,7 @@ const FeeConfiguration = () => {
                                             <th className="p-3">College / Batch</th>
                                             <th className="p-3">Course & Branch</th>
                                             <th className="p-3">Category (Quota)</th>
-                                            <th className="p-3 text-right">Actions</th>
+                                            {canDefinitionsWrite && <th className="p-3 text-right">Actions</th>}
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-100">
@@ -2159,9 +2226,11 @@ const FeeConfiguration = () => {
                                                     <div className="flex flex-col items-center justify-center gap-2">
                                                         <svg className="w-10 h-10 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                                                         <span>No fee templates found for selected filters.</span>
+                                                        {canDefinitionsWrite && (
                                                         <button onClick={handleOpenCreateWizard} className="text-xs text-blue-600 font-semibold hover:underline mt-1">
                                                             + Define Standard Fees Now
                                                         </button>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -2205,6 +2274,7 @@ const FeeConfiguration = () => {
                                                             </td>
 
                                                             {/* 4. Actions */}
+                                                            {canDefinitionsWrite && (
                                                             <td className="p-3 text-right">
                                                                 <div className="flex justify-end items-center gap-2" onClick={e => e.stopPropagation()}>
                                                                      <button
@@ -2230,6 +2300,7 @@ const FeeConfiguration = () => {
                                                                     </button>
                                                                 </div>
                                                             </td>
+                                                            )}
                                                         </tr>
 
                                                         {/* EXPANDABLE SECTION FOR QUOTAS - MATCHING CREATION MATRIX TABLES */}
@@ -3206,7 +3277,7 @@ const FeeConfiguration = () => {
 
                 {/* --- TAB 3: LATE FEES --- */}
                 
-                {activeTab === 'latefees' && (
+                {activeTab === 'latefees' && canLateFeesRead && (
                     <div className="space-y-6">
                         {lateFeeSubTab === 'view' && (
                             <div className="space-y-4">
@@ -3266,6 +3337,7 @@ const FeeConfiguration = () => {
                                             <h2 className="font-bold text-gray-800">Existing Late Fee Configurations</h2>
                                             <p className="text-xs text-gray-500 mt-0.5">Structures with late fee amounts or a late fee head saved</p>
                                         </div>
+                                        {canLateFeesWrite && (
                                         <div className="flex items-center gap-2">
                                             <button
                                                 type="button"
@@ -3278,6 +3350,7 @@ const FeeConfiguration = () => {
                                                 {syncingLateFeeId === 'all' ? 'Syncing…' : 'Sync All'}
                                             </button>
                                         </div>
+                                        )}
                                     </div>
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-left text-xs border-collapse">
@@ -3606,7 +3679,7 @@ const FeeConfiguration = () => {
                                                                                                                                             </td>
                                                                                                                                             <td className="px-4 py-2.5 text-right">
                                                                                                                                                 <div className="inline-flex items-center gap-1.5">
-                                                                                                                                                    {(() => {
+                                                                                                                                                    {canLateFeesWrite && (() => {
                                                                                                                                                         const canSync = !!(s.lateFeeHead || matchingDefaultConfig?.lateFeeHead);
                                                                                                                                                         const syncTitle = !canSync
                                                                                                                                                             ? 'No late fee head configured on structure or default config'
@@ -3652,7 +3725,7 @@ const FeeConfiguration = () => {
                                                                                                                                                                 {!matchingDefaultConfig && (
                                                                                                                                                                     <span className="text-[10px] text-amber-600 font-semibold bg-amber-50 border border-amber-200 px-2 py-1 rounded">No fallback rule configured for {structTermsCount} terms</span>
                                                                                                                                                                 )}
-                                                                                                                                                                {editingFallbackForId !== s._id ? (
+                                                                                                                                                                {canLateFeesWrite && (editingFallbackForId !== s._id ? (
                                                                                                                                                                     <button
                                                                                                                                                                         type="button"
                                                                                                                                                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 text-[10px] font-bold transition"
@@ -3668,7 +3741,7 @@ const FeeConfiguration = () => {
                                                                                                                                                                     >
                                                                                                                                                                         ✕ Cancel
                                                                                                                                                                     </button>
-                                                                                                                                                                )}
+                                                                                                                                                                ))}
                                                                                                                                                             </div>
                                                                                                                                                         </div>
 
@@ -4130,7 +4203,11 @@ const FeeConfiguration = () => {
                                                                                                                             );
                                                                                                                         })}
                                                                                                                         <td className="p-2 border-r border-gray-200 align-middle text-center bg-blue-50/20">
-                                                                                                                            {existingLateFee > 0 && !editingLateFeeRows[inputKey] ? (
+                                                                                                                            {!canLateFeesWrite ? (
+                                                                                                                                <span className="font-mono font-bold text-blue-900 text-xs">
+                                                                                                                                    {existingLateFee > 0 ? `₹${Number(existingLateFee).toLocaleString('en-IN')}` : <span className="text-gray-300 font-normal italic">—</span>}
+                                                                                                                                </span>
+                                                                                                                            ) : existingLateFee > 0 && !editingLateFeeRows[inputKey] ? (
                                                                                                                                 <div className="flex items-center justify-center gap-2">
                                                                                                                                     <span className="font-mono font-bold text-blue-900 text-xs">
                                                                                                                                         ₹{Number(existingLateFee).toLocaleString('en-IN')}
@@ -4208,7 +4285,7 @@ const FeeConfiguration = () => {
 
                         {lateFeeSubTab === 'hostel' && (
                             <div className="space-y-8">
-                                <ServiceLateFeeConfigPanel type="HOSTEL" title="Hostel" feeHeads={feeHeads} />
+                                <ServiceLateFeeConfigPanel type="HOSTEL" title="Hostel" feeHeads={feeHeads} readOnly={!canLateFeesWrite} />
                                 <div className="border-t border-gray-200 pt-6">
                                     <HostelConfiguration embedded />
                                 </div>
@@ -4217,7 +4294,7 @@ const FeeConfiguration = () => {
 
                         {lateFeeSubTab === 'transport' && (
                             <div className="space-y-8">
-                                <ServiceLateFeeConfigPanel type="TRANSPORT" title="Transport" feeHeads={feeHeads} />
+                                <ServiceLateFeeConfigPanel type="TRANSPORT" title="Transport" feeHeads={feeHeads} readOnly={!canLateFeesWrite} />
                                 <div className="border-t border-gray-200 pt-6">
                                     <TransportConfiguration embedded />
                                 </div>
@@ -4229,6 +4306,7 @@ const FeeConfiguration = () => {
                                 {/* Default Config List / Form Wrapper */}
                                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                                     {/* Form Section */}
+                                    {canLateFeesWrite && (
                                     <div className="lg:col-span-5 space-y-6">
                                         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
                                             <h2 className="font-bold text-gray-800 mb-4 flex items-center gap-2 text-sm">
@@ -4448,9 +4526,10 @@ const FeeConfiguration = () => {
                                             </div>
                                         </div>
                                     </div>
+                                    )}
 
                                     {/* List Section */}
-                                    <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden h-fit">
+                                    <div className={`${canLateFeesWrite ? 'lg:col-span-7' : 'lg:col-span-12'} bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden h-fit`}>
                                         <div className="px-5 py-4 border-b border-gray-100">
                                             <h3 className="font-bold text-gray-800">Default Late Fee Fallback Rules</h3>
                                             <p className="text-xs text-gray-500 mt-0.5">Rules configured to apply automatically to fee structures matching these criteria.</p>
@@ -4463,7 +4542,7 @@ const FeeConfiguration = () => {
                                                          <th className="p-3">Terms Count</th>
                                                          <th className="p-3">Late Fee Head</th>
                                                          <th className="p-3">Terms Map</th>
-                                                         <th className="p-3 text-right">Actions</th>
+                                                         {canLateFeesWrite && <th className="p-3 text-right">Actions</th>}
                                                      </tr>
                                                  </thead>
                                                  <tbody className="divide-y divide-gray-100">
@@ -4493,6 +4572,7 @@ const FeeConfiguration = () => {
                                                                          ))}
                                                                      </div>
                                                                  </td>
+                                                                 {canLateFeesWrite && (
                                                                  <td className="p-3 text-right whitespace-nowrap">
                                                                      <div className="inline-flex items-center gap-1.5">
                                                                          <button
@@ -4520,6 +4600,7 @@ const FeeConfiguration = () => {
                                                                          </button>
                                                                      </div>
                                                                  </td>
+                                                                 )}
                                                              </tr>
                                                          ))
                                                      )}
@@ -4733,6 +4814,8 @@ const FeeConfiguration = () => {
                             </div>
                         )}
                     </div>
+                )}
+                </>
                 )}
             </div>
         </div>

@@ -42,7 +42,7 @@ const emptyLateFeeTerms = (count) =>
  * 1) Year default terms (applicable head + how many terms + %) — all students use this
  * 2) Late-fee rules by terms count — independent; can save for any 1/2/3/4
  */
-const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
+const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title, readOnly = false }) => {
   const serviceType = String(type || '').toUpperCase();
   const academicYears = useMemo(() => buildAcademicYears(), []);
   const lateFeeHeadOptions = useMemo(
@@ -520,6 +520,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                     ))}
                   </div>
 
+                  {!readOnly && (
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -539,6 +540,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                       </button>
                     )}
                   </div>
+                  )}
                 </>
               )}
             </div>
@@ -655,6 +657,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                 ))}
               </div>
 
+              {!readOnly && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -674,6 +677,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                   </button>
                 )}
               </div>
+              )}
             </div>
           </div>
         </div>
@@ -692,6 +696,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                     : 'No default terms saved for this year yet'}
                 </p>
               </div>
+              {!readOnly && (
               <button
                 type="button"
                 disabled={syncing || !selectedYearConfig}
@@ -702,6 +707,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                 <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
                 {syncing ? 'Syncing…' : 'Sync'}
               </button>
+              )}
             </div>
 
             {selectedYearConfig && (
@@ -755,6 +761,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                           .join(' · ')}
                       </div>
                     </div>
+                    {!readOnly && (
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
@@ -773,6 +780,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                         <Trash2 size={14} />
                       </button>
                     </div>
+                    )}
                   </div>
                 ))
               )}
@@ -785,6 +793,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                 <h2 className="font-bold text-gray-800 text-sm">All Academic Years</h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">Click a year to load it on the left</p>
               </div>
+              {!readOnly && (
               <button
                 type="button"
                 disabled={syncing || configs.length === 0}
@@ -795,6 +804,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                 <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
                 {syncing ? 'Syncing…' : 'Sync All'}
               </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -804,7 +814,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                     <th className="px-4 py-2.5 font-bold uppercase text-gray-500">Fee Head</th>
                     <th className="px-4 py-2.5 font-bold uppercase text-gray-500">Default Terms</th>
                     <th className="px-4 py-2.5 font-bold uppercase text-gray-500">Rules</th>
-                    <th className="px-4 py-2.5 font-bold uppercase text-gray-500">Actions</th>
+                    {!readOnly && <th className="px-4 py-2.5 font-bold uppercase text-gray-500">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -840,6 +850,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                             ? <span className="text-gray-400">None</span>
                             : (cfg.lateFeeRules || []).map((r) => `${r.termsCount}-term`).join(', ')}
                         </td>
+                        {!readOnly && (
                         <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center gap-1">
                             <button
@@ -860,6 +871,7 @@ const ServiceLateFeeConfigPanel = ({ type, feeHeads = [], title }) => {
                             </button>
                           </div>
                         </td>
+                        )}
                       </tr>
                     ))
                   )}

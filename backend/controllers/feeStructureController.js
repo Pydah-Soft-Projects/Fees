@@ -7,6 +7,19 @@ const OverallConcessionRequest = require('../models/OverallConcessionRequest');
 const DefaultLateFeeConfig = require('../models/DefaultLateFeeConfig');
 const ServiceLateFeeConfig = require('../models/ServiceLateFeeConfig');
 const db = require('../config/sqlDb');
+const collegeScope = require('../utils/collegeScope');
+const courseScope = require('../utils/courseScope');
+
+const isCollegeAndCoursePermitted = async (user, college, course) => {
+  const collegeResult = await collegeScope.resolveCollegeScope({ user, college });
+  if (!collegeResult.allowed) return false;
+  const courseResult = await courseScope.resolveCourseScope({
+    user,
+    course,
+    collegeIds: collegeResult.collegeIds
+  });
+  return courseResult.allowed;
+};
 const {
   resolveStudentFeeAmount,
   buildFeeHeadMaps,
@@ -138,6 +151,10 @@ const createFeeStructure = async (req, res) => {
     // Basic Validation
     if (!feeHeadId || !college || !course || !branch || !batch || !studentYear || amount === undefined || amount === null || amount === '') {
       return res.status(400).json({ message: 'All fields including Batch, Student Year and Amount are required' });
+    }
+
+    if (!(await isCollegeAndCoursePermitted(req.user, college, course))) {
+      return res.status(403).json({ message: 'You do not have permission for this college or course' });
     }
 
     // Determine categories to process: either key 'categories' (array) or 'category' (single string)
@@ -317,12 +334,42 @@ const createFeeStructure = async (req, res) => {
 const getFeeStructures = async (req, res) => {
   try {
     const { college, course, branch, batch, category } = req.query;
-    const filter = {};
-    if (college) filter.college = college;
-    if (course) filter.course = course;
-    if (branch) filter.branch = branch;
-    if (batch) filter.batch = batch;
-    if (category) filter.category = category;
+
+    const collegeResult = await collegeScope.resolveCollegeScope({
+      user: req.user,
+      college
+    });
+    if (!collegeResult.allowed) {
+      return res.json([]);
+    }
+
+    const courseResult = await courseScope.resolveCourseScope({
+      user: req.user,
+      course,
+      collegeIds: collegeResult.collegeIds
+    });
+    if (!courseResult.allowed) {
+      return res.json([]);
+    }
+
+    const andConditions = [];
+    if (collegeResult.collegeIds.length > 0 || collegeResult.collegeNames.length > 0) {
+      const colOr = [];
+      if (collegeResult.collegeIds.length > 0) colOr.push({ collegeId: { $in: collegeResult.collegeIds } });
+      if (collegeResult.collegeNames.length > 0) colOr.push({ college: { $in: collegeResult.collegeNames } });
+      andConditions.push(colOr.length === 1 ? colOr[0] : { $or: colOr });
+    }
+    if (courseResult.courseIds.length > 0 || courseResult.courseNames.length > 0) {
+      const crsOr = [];
+      if (courseResult.courseIds.length > 0) crsOr.push({ courseId: { $in: courseResult.courseIds } });
+      if (courseResult.courseNames.length > 0) crsOr.push({ course: { $in: courseResult.courseNames } });
+      andConditions.push(crsOr.length === 1 ? crsOr[0] : { $or: crsOr });
+    }
+    if (branch) andConditions.push({ branch });
+    if (batch) andConditions.push({ batch });
+    if (category) andConditions.push({ category });
+
+    const filter = andConditions.length > 0 ? { $and: andConditions } : {};
 
     const structures = await FeeStructure.find(filter)
       .populate('feeHead', 'name code')
@@ -903,6 +950,11 @@ const updateFeeStructure = async (req, res) => {
     const existing = await FeeStructure.findById(id);
     if (!existing) return res.status(404).json({ message: 'Fee Structure not found' });
 
+    if (!(await isCollegeAndCoursePermitted(req.user, existing.college, existing.course)) ||
+        !(await isCollegeAndCoursePermitted(req.user, college || existing.college, course || existing.course))) {
+      return res.status(403).json({ message: 'You do not have permission for this college or course' });
+    }
+
     // History Logic
     const historyEntry = {
       updatedBy: user,
@@ -1003,6 +1055,10 @@ const deleteFeeStructure = async (req, res) => {
     const structure = await FeeStructure.findById(id);
     if (!structure) {
       return res.status(404).json({ message: 'Fee Structure not found' });
+    }
+
+    if (!(await isCollegeAndCoursePermitted(req.user, structure.college, structure.course))) {
+      return res.status(403).json({ message: 'You do not have permission for this college or course' });
     }
 
     // Cascading Deletion: Remove StudentFee assignments matching this structure's context
