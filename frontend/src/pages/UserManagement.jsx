@@ -99,6 +99,7 @@ const UserManagement = () => {
         'fee_collection_edit',
         'fee_collection_delete',
         'fee_collection_transfer',
+        'fee_collection_fee_status',
     ];
     const FEE_COLLECTION_SUB_LABELS = {
         fee_collection_pay: 'Enable Fee Collection (Collect Fees)',
@@ -106,6 +107,7 @@ const UserManagement = () => {
         fee_collection_edit: 'Enable Edit Transaction (Payment Mode only: Cash / Bank)',
         fee_collection_delete: 'Enable Cancel Transaction (Cancellation)',
         fee_collection_transfer: 'Enable Transfer Transaction (Fee Head Transfer only)',
+        fee_collection_fee_status: 'Enable SDMS Fee Status (Due / No Due / Permitted)',
     };
 
     const OVERALL_CONCESSION_SUBS = [

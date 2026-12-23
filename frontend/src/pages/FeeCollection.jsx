@@ -132,6 +132,7 @@ const FeeCollection = () => {
     const canCollectFee = permissions.includes('fee_collection_pay');
     const canEditTransactionDate = isSuperAdmin || permissions.includes('/transaction-dates') || permissions.includes('transaction_date_change');
     const canTransferFee = isSuperAdmin || permissions.includes('fee_collection_transfer');
+    const canManageSdmsFeeStatus = isSuperAdmin || permissions.includes('fee_collection_fee_status');
 
     const [actionTab, setActionTab] = useState('collect'); // 'collect' or 'transfer'
 
@@ -2173,7 +2174,7 @@ const FeeCollection = () => {
                                                     (Scholarship: {fmtAmount(globalScholarshipAmount)})
                                                 </div>
                                             )}
-                                            {(() => {
+                                            {canManageSdmsFeeStatus && (() => {
                                                 const rawStatus = String(student.fee_status || '').trim().toLowerCase();
                                                 const standardOptions = [
                                                     { value: 'due', label: 'Due' },
