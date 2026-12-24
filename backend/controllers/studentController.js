@@ -431,6 +431,33 @@ const getStudentByAdmissionNumber = async (req, res) => {
       }
     }
 
+    // Fetch EMS Due Management condonation fee (display only)
+    try {
+      const [dueOverrideRows] = await db.query(
+        `SELECT condonationEnabled, condonationAmount, condonationPaid, eligibility_status, updatedBy, updatedAt
+         FROM due_management_overrides
+         WHERE studentId = ? OR admissionNumber = ? OR (pinNo IS NOT NULL AND pinNo = ?)
+         ORDER BY (studentId = ?) DESC, id DESC
+         LIMIT 1`,
+        [rows[0].id, rows[0].admission_number, rows[0].pin_no || '', rows[0].id]
+      );
+      if (dueOverrideRows.length > 0 && dueOverrideRows[0].condonationEnabled) {
+        rows[0].emsCondonation = {
+          enabled: Boolean(dueOverrideRows[0].condonationEnabled),
+          amount: dueOverrideRows[0].condonationAmount != null ? Number(dueOverrideRows[0].condonationAmount) : 0,
+          paid: Boolean(dueOverrideRows[0].condonationPaid),
+          eligibilityStatus: dueOverrideRows[0].eligibility_status || null,
+          updatedBy: dueOverrideRows[0].updatedBy || null,
+          updatedAt: dueOverrideRows[0].updatedAt || null,
+        };
+      } else {
+        rows[0].emsCondonation = null;
+      }
+    } catch (_dueErr) {
+      // Non-fatal if due_management_overrides table does not exist in this environment
+      rows[0].emsCondonation = null;
+    }
+
     res.json(rows[0]);
   } catch (error) {
     console.error('Error fetching student details:', error);

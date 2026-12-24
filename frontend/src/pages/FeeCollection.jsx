@@ -2241,6 +2241,34 @@ const FeeCollection = () => {
                                     </div>
                                 </div>
 
+                                {/* --- CONDONATION FEE (DISPLAY ONLY) --- */}
+                                {student?.emsCondonation?.enabled && Number(student.emsCondonation.amount) > 0 && (
+                                    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 shadow-xs animate-fadeIn">
+                                        <div className="flex items-center gap-2.5">
+                                            <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800 border border-amber-300">
+                                                Condonation Fee
+                                            </span>
+                                            <span
+                                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
+                                                    student.emsCondonation.paid
+                                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                                        : 'bg-rose-100 text-rose-800 border-rose-300'
+                                                }`}
+                                            >
+                                                {student.emsCondonation.paid ? 'Paid' : 'Not Paid'}
+                                            </span>
+                                            <span className="text-[11px] font-medium text-amber-900">
+                                                {student.emsCondonation.paid
+                                                    ? 'Condonation fee paid'
+                                                    : 'Condonation fee needed to be collected'}
+                                            </span>
+                                        </div>
+                                        <div className="text-base font-bold text-gray-900 tabular-nums">
+                                            ₹{fmtAmount(student.emsCondonation.amount)}
+                                        </div>
+                                    </div>
+                                )}
+
                                 {/* --- YEAR WISE STATS CARDS --- */}
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 animate-fadeIn">
                                     {(() => {
