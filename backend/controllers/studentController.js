@@ -811,17 +811,32 @@ const updateStudentFeeStatus = async (req, res) => {
 
     // Log UPDATE_FEE_STATUS in SDMS audit_logs so SDMS Edit History reflects changes made from Fee Collection
     try {
+      const actorName = req.user?.name || req.user?.fullName || req.user?.username || req.user?.email || null;
+      const actorEmail = req.user?.email || null;
+      const actorUsername = req.user?.username || null;
+      const actorRole = req.user?.role || null;
+      const updatedByLabel =
+        actorName && (actorEmail || actorUsername) && actorName !== (actorEmail || actorUsername)
+          ? `${actorName} (${actorEmail || actorUsername})`
+          : actorName || actorEmail || actorUsername || req.user?.id || null;
+
       await db.query(
         `INSERT INTO audit_logs (action_type, entity_type, entity_id, details, ip_address)
          VALUES ('UPDATE_FEE_STATUS', 'STUDENT', ?, ?, ?)`,
         [
           admissionNo,
           JSON.stringify({
+            source: 'fee_portal',
+            portal: 'FEES',
+            portal_label: 'Fee Portal',
             fee_status: normalizedStatus,
+            previous_fee_status: rows[0].fee_status || null,
             permit_ending_date: normalizedStatus === 'permitted' ? permitEndingDate : null,
             permit_remarks: normalizedStatus === 'permitted' ? permitRemarks : null,
-            source: 'fee_portal',
-            updated_by: req.user?.username || req.user?.name || req.user?.id || null
+            updated_by: updatedByLabel,
+            updated_by_name: actorName,
+            updated_by_email: actorEmail || actorUsername,
+            updated_by_role: actorRole,
           }),
           req.ip || null
         ]
