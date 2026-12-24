@@ -30,6 +30,10 @@ const {
   allocateTermBalances,
   resolveEffectiveTerms
 } = require('../utils/termConcessionAllocation');
+const {
+  resolveStructureBaseAmount,
+  normalizeCategoryAmounts
+} = require('../utils/categoryFeeHelper');
 
 // Small in-memory cache — FeeHead list rarely changes and was loaded on every student open
 let feeHeadCache = { at: 0, rows: null };
@@ -51,9 +55,12 @@ const applyFeeStructureToBatchInternal = async (structure) => {
   if (!structure) return;
   try {
     const [students] = await db.query(`
-      SELECT admission_number, student_name, college, course, branch, current_year, current_semester, batch
-      FROM students 
-      WHERE college = ? AND course = ? AND branch = ? AND batch = ? AND stud_type = ?
+      SELECT s.admission_number, s.student_name, s.college, s.course, s.branch,
+             s.current_year, s.current_semester, s.batch,
+             cc.name AS caste
+      FROM students s
+      LEFT JOIN caste_categories cc ON s.category_id = cc.id
+      WHERE s.college = ? AND s.course = ? AND s.branch = ? AND s.batch = ? AND s.stud_type = ?
     `, [structure.college, structure.course, structure.branch, structure.batch, structure.category]);
 
     if (students.length === 0) return;
@@ -78,7 +85,7 @@ const applyFeeStructureToBatchInternal = async (structure) => {
     }));
     const feeHeads = await FeeHead.find({}).lean();
     const { codeMap } = buildFeeHeadMaps(feeHeads);
-    const revisedFeesMap = {};
+    const concessionMatchMap = {};
 
     if (concessions.length > 0) {
         concessions.forEach(c => {
@@ -95,15 +102,17 @@ const applyFeeStructureToBatchInternal = async (structure) => {
             });
 
             if (match) {
-                revisedFeesMap[c.admission_number] = resolveStudentFeeAmount(structure.amount, match);
+                concessionMatchMap[c.admission_number] = match;
             }
         });
     }
 
     const operations = students.map(s => {
-      const targetAmount = revisedFeesMap[s.admission_number] !== undefined 
-          ? revisedFeesMap[s.admission_number] 
-          : structure.amount;
+      const baseAmount = resolveStructureBaseAmount(structure, s.caste);
+      const match = concessionMatchMap[s.admission_number];
+      const targetAmount = match !== undefined
+          ? resolveStudentFeeAmount(baseAmount, match)
+          : baseAmount;
 
       return {
         updateOne: {
@@ -145,13 +154,19 @@ const applyFeeStructureToBatchInternal = async (structure) => {
 // @desc    Create/Update Fee Structure (Single or Bulk)
 // @route   POST /api/fee-structures
 const createFeeStructure = async (req, res) => {
-  const { feeHeadId, college, course, branch, batch, category, categories, studentYear, amount, description, semester, isScholarshipApplicable, isTermsDivided, terms, isGroupWiseLateFee } = req.body;
+  const { feeHeadId, college, course, branch, batch, category, categories, studentYear, amount, description, semester, isScholarshipApplicable, isTermsDivided, terms, isGroupWiseLateFee, isCategoryWise, categoryAmounts } = req.body;
 
   try {
+    const categoryWiseEnabled = !!isCategoryWise;
+    const normalizedCatAmounts = categoryWiseEnabled ? normalizeCategoryAmounts(categoryAmounts) : {};
+    const hasCategoryAmount = categoryWiseEnabled && Object.keys(normalizedCatAmounts).length > 0;
+
     // Basic Validation
-    if (!feeHeadId || !college || !course || !branch || !batch || !studentYear || amount === undefined || amount === null || amount === '') {
+    if (!feeHeadId || !college || !course || !branch || !batch || !studentYear || (!categoryWiseEnabled && (amount === undefined || amount === null || amount === '')) || (categoryWiseEnabled && !hasCategoryAmount)) {
       return res.status(400).json({ message: 'All fields including Batch, Student Year and Amount are required' });
     }
+
+    const resolvedAmount = categoryWiseEnabled ? 0 : Number(amount);
 
     if (!(await isCollegeAndCoursePermitted(req.user, college, course))) {
       return res.status(403).json({ message: 'You do not have permission for this college or course' });
@@ -171,7 +186,7 @@ const createFeeStructure = async (req, res) => {
     // a real late-fee amount is configured on at least one term.
     const rawTerms = (isTermsDivided && Array.isArray(terms) && terms.length > 0)
       ? terms
-      : [{ termNumber: 1, percentage: 100, amount: Number(amount) }];
+      : [{ termNumber: 1, percentage: 100, amount: resolvedAmount }];
     const termsCount = rawTerms.length;
 
     const defaultConfig = await DefaultLateFeeConfig.findOne({ termsCount, isActive: true });
@@ -240,7 +255,9 @@ const createFeeStructure = async (req, res) => {
 
         const update = {
           $set: {
-            amount: Number(amount),
+            amount: resolvedAmount,
+            isCategoryWise: categoryWiseEnabled,
+            ...(categoryWiseEnabled ? { categoryAmounts: normalizedCatAmounts } : {}),
             description,
             isScholarshipApplicable: isScholarshipApplicable || false,
             isTermsDivided: isTermsDivided || false,
@@ -251,7 +268,8 @@ const createFeeStructure = async (req, res) => {
             collegeId,
             courseId,
             branchId
-          }
+          },
+          ...(!categoryWiseEnabled ? { $unset: { categoryAmounts: 1 } } : {})
         };
 
         const options = { new: true, upsert: true, runValidators: true };
@@ -390,7 +408,15 @@ const getStudentFeeDetails = async (req, res) => {
 
   try {
     // 1. Fetch Student Info (to get current batch and year)
-    const [students] = await db.query('SELECT id, student_name, current_year, batch, current_semester, scholar_status, college, course, branch, stud_type, is_scholar_applicable FROM students WHERE admission_number = ?', [admissionNo]);
+    const [students] = await db.query(`
+      SELECT s.id, s.student_name, s.current_year, s.batch, s.current_semester, s.scholar_status,
+             s.college, s.course, s.branch, s.stud_type,
+             cc.name AS caste,
+             s.is_scholar_applicable
+      FROM students s
+      LEFT JOIN caste_categories cc ON s.category_id = cc.id
+      WHERE s.admission_number = ?
+    `, [admissionNo]);
     const student = students[0];
 
     // Fetch scholarship records for semester-wise lookup
@@ -704,7 +730,7 @@ const getStudentFeeDetails = async (req, res) => {
           isScholarshipApplicable: fs.isScholarshipApplicable || false,
           studentScholarStatus: getScholarshipStatus(fs.studentYear, fs.semester) || 'not_eligible',
           isTermsDivided: fs.isTermsDivided || false,
-          terms: resolveEffectiveTerms(fs.terms, fs.amount || 0)
+          terms: resolveEffectiveTerms(fs.terms, resolveStructureBaseAmount(fs, student?.caste))
         };
       }
     });
@@ -744,7 +770,7 @@ const getStudentFeeDetails = async (req, res) => {
             studentScholarStatus: getScholarshipStatus(year, t.semester) || 'not_eligible',
             terms: resolveEffectiveTerms(
               matchedStructure?.terms,
-              matchedStructure?.amount || 0
+              resolveStructureBaseAmount(matchedStructure, student?.caste)
             )
           };
         }
@@ -943,7 +969,7 @@ const getStudentFeeDetails = async (req, res) => {
 // @route   PUT /api/fee-structures/:id
 const updateFeeStructure = async (req, res) => {
   const { id } = req.params;
-  const { feeHeadId, college, course, branch, batch, category, studentYear, amount, description, semester, isScholarshipApplicable, isTermsDivided, terms, lateFeeHead } = req.body;
+  const { feeHeadId, college, course, branch, batch, category, studentYear, amount, description, semester, isScholarshipApplicable, isTermsDivided, terms, lateFeeHead, isCategoryWise, categoryAmounts } = req.body;
   const user = req.user ? req.user.username : 'system';
 
   try {
@@ -978,9 +1004,12 @@ const updateFeeStructure = async (req, res) => {
       }
     }
 
-    const updatedStructure = await FeeStructure.findByIdAndUpdate(
-      id,
-      {
+    const categoryWiseEnabled = !!isCategoryWise;
+    const normalizedCatAmounts = categoryWiseEnabled ? normalizeCategoryAmounts(categoryAmounts) : {};
+    const resolvedAmount = categoryWiseEnabled ? 0 : (Number(amount) || 0);
+
+    const updateDoc = {
+      $set: {
         feeHead: finalFeeHead,
         college,
         course,
@@ -989,7 +1018,9 @@ const updateFeeStructure = async (req, res) => {
         category,
         studentYear,
         semester,
-        amount,
+        amount: resolvedAmount,
+        isCategoryWise: categoryWiseEnabled,
+        ...(categoryWiseEnabled ? { categoryAmounts: normalizedCatAmounts } : {}),
         description,
         isScholarshipApplicable,
         isTermsDivided: isTermsDivided || false,
@@ -997,10 +1028,16 @@ const updateFeeStructure = async (req, res) => {
         // Non-divided structures still persist as Term 1 (100%) for dues + late fee
         terms: (isTermsDivided && Array.isArray(terms) && terms.length > 0)
           ? terms
-          : [{ termNumber: 1, percentage: 100, amount: Number(amount) || 0, dueDescription: 'Term 1' }],
-        isGroupWiseLateFee: hasConfiguredLateFee ? !!req.body.isGroupWiseLateFee : false,
-        $push: { history: historyEntry }
+          : [{ termNumber: 1, percentage: 100, amount: resolvedAmount, dueDescription: 'Term 1' }],
+        isGroupWiseLateFee: hasConfiguredLateFee ? !!req.body.isGroupWiseLateFee : false
       },
+      ...(!categoryWiseEnabled ? { $unset: { categoryAmounts: 1 } } : {}),
+      $push: { history: historyEntry }
+    };
+
+    const updatedStructure = await FeeStructure.findByIdAndUpdate(
+      id,
+      updateDoc,
       { new: true }
     );
 

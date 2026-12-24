@@ -180,6 +180,9 @@ const getStudentMetadata = async (req, res) => {
     const [castes] = await db.query(`SELECT DISTINCT caste FROM students WHERE caste IS NOT NULL AND caste != '' ORDER BY caste`);
     const casteList = castes.map(c => c.caste);
 
+    const [casteCategoryRows] = await db.query(`SELECT name FROM caste_categories WHERE is_active = 1 ORDER BY sort_order ASC, name ASC`);
+    const casteCategoryList = casteCategoryRows.map(c => c.name);
+
     const [statusRows] = await db.query(`SELECT DISTINCT student_status FROM students WHERE student_status IS NOT NULL AND student_status != '' ORDER BY student_status`);
     const statusList = statusRows.map(s => s.student_status);
 
@@ -315,6 +318,7 @@ const getStudentMetadata = async (req, res) => {
        batches: batchList,
        categories: categoryList,
        castes: casteList,
+       casteCategories: casteCategoryList,
        statuses: statusList,
        categoryMapping,
        courseYears,

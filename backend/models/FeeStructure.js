@@ -46,6 +46,15 @@ const feeStructureSchema = mongoose.Schema({
     type: Number,
     required: true,
   },
+  isCategoryWise: {
+    type: Boolean,
+    default: false,
+  },
+  categoryAmounts: {
+    type: Map,
+    of: Number,
+    default: undefined,
+  },
   description: {
     type: String,
   },

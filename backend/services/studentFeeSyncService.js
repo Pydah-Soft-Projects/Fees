@@ -23,12 +23,16 @@ const {
   parseLateFeeDueDate
 } = require('../controllers/lateFeeController');
 const { applyRevisedConcessionTransactions, cancelAllDeclarationConcessionTransactions } = require('./overallConcessionRevisedService');
+const { resolveStructureBaseAmount } = require('../utils/categoryFeeHelper');
 
 const STUDENT_SELECT = `
-  SELECT id, admission_number, student_name, current_year, batch, current_semester,
-         college, course, branch, stud_type, college_id, course_id, branch_id, is_scholar_applicable
-  FROM students
-  WHERE admission_number = ?
+  SELECT s.id, s.admission_number, s.student_name, s.current_year, s.batch, s.current_semester,
+         s.college, s.course, s.branch, s.stud_type,
+         cc.name AS caste,
+         s.college_id, s.course_id, s.branch_id, s.is_scholar_applicable
+  FROM students s
+  LEFT JOIN caste_categories cc ON s.category_id = cc.id
+  WHERE s.admission_number = ?
 `;
 
 /**
@@ -918,7 +922,8 @@ const syncStandardFees = async (student, admissionNo, preloadedFeeHeads = null) 
     const revisedConcession = revisedFeesMap[fsKey];
     const targetRemarks = revisedConcession ? revisedConcession.remarks : '';
 
-    const targetAmount = resolveTargetAmount(fs.amount, revisedFeesMap, fs);
+    const baseAmount = resolveStructureBaseAmount(fs, student.caste);
+    const targetAmount = resolveTargetAmount(baseAmount, revisedFeesMap, fs);
     const result = await upsertStudentFeeDemand({
       admissionNo,
       student,

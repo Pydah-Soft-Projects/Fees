@@ -89,6 +89,7 @@ const FeeConfiguration = () => {
     const [editGroupId, setEditGroupId] = useState(null);
     const [isSavingGroup, setIsSavingGroup] = useState(false);
     const [categories, setCategories] = useState([]);
+    const [castes, setCastes] = useState([]);
     const [categoryMapping, setCategoryMapping] = useState({}); // Mapping of category per college|course|batch
     const [metadata, setMetadata] = useState({});
     const [collegeCodes, setCollegeCodes] = useState({});
@@ -499,9 +500,15 @@ const FeeConfiguration = () => {
         return {
             columns: [],
             amounts: {},
+            categoryAmounts: {},
             scholarships: {},
             terms: {}
         };
+    };
+
+    // Helper: Resolve list of SDMS categories (from caste_categories master table) for a category-wise column
+    const getColumnCategories = () => {
+        return Array.isArray(castes) ? castes.filter(Boolean) : [];
     };
 
     const updateScholarshipInActiveQuota = (quotaName, rowKey, colId, isChecked) => {
@@ -548,6 +555,7 @@ const FeeConfiguration = () => {
             feeHeadId: unusedHead ? unusedHead._id : '',
             isLateFeeApplicable: false,
             isScholarshipApplicable: false,
+            isCategoryWise: false,
             termsCount: 0
         };
         setQuotaConfigs(prev => ({
@@ -682,6 +690,21 @@ const FeeConfiguration = () => {
         }));
     };
 
+    const updateCategoryAmountInActiveQuota = (quotaName, rowKey, colId, categoryName, amountVal) => {
+        const currentConfig = getQuotaConfig(quotaName);
+        const key = `${rowKey}_${colId}_${categoryName}`;
+        setQuotaConfigs(prev => ({
+            ...prev,
+            [quotaName]: {
+                ...currentConfig,
+                categoryAmounts: {
+                    ...(currentConfig.categoryAmounts || {}),
+                    [key]: amountVal
+                }
+            }
+        }));
+    };
+
     const updateTermPctInActiveQuota = (quotaName, rowKey, colId, termIdx, pctVal) => {
         const currentConfig = getQuotaConfig(quotaName);
         const key = `${rowKey}_${colId}`;
@@ -747,15 +770,26 @@ const FeeConfiguration = () => {
         if (columns.length > 0) {
             for (let i = 0; i < columns.length; i++) {
                 const col = columns[i];
-                const hasValueInAnyYear = matrixRows.some(row => {
-                    const amtKey = `${row.rowKey}_${col.id}`;
-                    const val = config.amounts[amtKey];
-                    return val !== undefined && val !== '' && !isNaN(Number(val)) && Number(val) > 0;
-                });
+                let hasValueInAnyYear = false;
+                if (col.isCategoryWise) {
+                    const colCats = getColumnCategories(col.id, config, matrixRows);
+                    hasValueInAnyYear = matrixRows.some(row =>
+                        colCats.some(cat => {
+                            const val = config.categoryAmounts?.[`${row.rowKey}_${col.id}_${cat}`];
+                            return val !== undefined && val !== '' && !isNaN(Number(val)) && Number(val) > 0;
+                        })
+                    );
+                } else {
+                    hasValueInAnyYear = matrixRows.some(row => {
+                        const amtKey = `${row.rowKey}_${col.id}`;
+                        const val = config.amounts[amtKey];
+                        return val !== undefined && val !== '' && !isNaN(Number(val)) && Number(val) > 0;
+                    });
+                }
 
                 if (!hasValueInAnyYear) {
                     const fh = feeHeads.find(h => h._id === col.feeHeadId);
-                    setWizardError(`Column ${i + 1} (${fh?.name || 'Selected Fee Head'}) does not have a fee amount entered. Please enter a fee amount in at least one year/period for every column.`);
+                    setWizardError(`Column ${i + 1} (${fh?.name || 'Selected Fee Head'}) does not have a fee amount entered. Please enter a fee amount in at least one year/period${col.isCategoryWise ? ' for at least one category' : ''} for every column.`);
                     return;
                 }
             }
@@ -767,18 +801,28 @@ const FeeConfiguration = () => {
                 const col = columns[i];
                 if (col.isLateFeeApplicable) {
                     const fh = feeHeads.find(h => h._id === col.feeHeadId);
+                    const colCats = col.isCategoryWise ? getColumnCategories(col.id, config, matrixRows) : [];
                     
                     // Let's verify each active year/period row
                     for (const row of matrixRows) {
                         const amtKey = `${row.rowKey}_${col.id}`;
-                        const rawAmt = config.amounts[amtKey];
-                        if (rawAmt !== undefined && rawAmt !== '' && !isNaN(Number(rawAmt)) && Number(rawAmt) > 0) {
+                        const rowHasPositiveAmt = col.isCategoryWise
+                            ? colCats.some(cat => {
+                                const v = config.categoryAmounts?.[`${row.rowKey}_${col.id}_${cat}`];
+                                return v !== undefined && v !== '' && !isNaN(Number(v)) && Number(v) > 0;
+                            })
+                            : (() => {
+                                const rawAmt = config.amounts[amtKey];
+                                return rawAmt !== undefined && rawAmt !== '' && !isNaN(Number(rawAmt)) && Number(rawAmt) > 0;
+                            })();
+
+                        if (rowHasPositiveAmt) {
                             const termObj = config.terms[amtKey];
                             const tCount = col.termsCount > 0 ? col.termsCount : 1;
                             
-                            if (tCount > 1 && termObj) {
+                            if (tCount > 1 && (termObj || col.isCategoryWise)) {
                                 // Divided terms
-                                for (let tIdx = 0; tIdx < termObj.data.length; tIdx++) {
+                                for (let tIdx = 0; tIdx < tCount; tIdx++) {
                                     const tNum = tIdx + 1;
                                     const lateAmt = (col.termLateFees && col.termLateFees[tNum] !== undefined)
                                         ? Number(col.termLateFees[tNum])
@@ -818,53 +862,105 @@ const FeeConfiguration = () => {
 
             const requests = [];
             if (columns.length > 0) {
+                const defaultLateHead = feeHeads.find(h => /late\s*fee/i.test(`${h.name || ''} ${h.code || ''}`))?._id || feeHeads[0]?._id;
                 for (const col of columns) {
+                    const colCats = col.isCategoryWise ? getColumnCategories(col.id, config, matrixRows) : [];
                     for (const row of matrixRows) {
                         const amtKey = `${row.rowKey}_${col.id}`;
-                        const rawAmt = config.amounts[amtKey];
-                        if (rawAmt !== undefined && rawAmt !== '' && !isNaN(Number(rawAmt)) && Number(rawAmt) > 0) {
-                            const amt = Number(rawAmt);
-                            const termObj = config.terms[amtKey];
-                            const defaultLateHead = feeHeads.find(h => /late\s*fee/i.test(`${h.name || ''} ${h.code || ''}`))?._id || feeHeads[0]?._id;
-                            const tCount = col.termsCount > 0 ? col.termsCount : 1;
-                            const termsData = col.isLateFeeApplicable ? (
-                                (tCount > 1 && termObj) ? termObj.data.map((t, idx) => {
+                        if (col.isCategoryWise) {
+                            const catAmountsPayload = {};
+                            let hasPositiveCatAmt = false;
+                            colCats.forEach(cat => {
+                                const rawV = config.categoryAmounts?.[`${row.rowKey}_${col.id}_${cat}`];
+                                if (rawV !== undefined && rawV !== '' && !isNaN(Number(rawV)) && Number(rawV) >= 0) {
+                                    const numV = Number(rawV);
+                                    catAmountsPayload[cat] = numV;
+                                    if (numV > 0) hasPositiveCatAmt = true;
+                                }
+                            });
+                            if (hasPositiveCatAmt) {
+                                const tCount = col.termsCount > 0 ? col.termsCount : 1;
+                                let defaultPcts = [100];
+                                if (tCount === 2) defaultPcts = [50, 50];
+                                else if (tCount === 3) defaultPcts = [40, 30, 30];
+                                else if (tCount > 3) {
+                                    const eq = Math.floor(100 / tCount);
+                                    defaultPcts = Array(tCount).fill(eq);
+                                    defaultPcts[tCount - 1] += (100 - eq * tCount);
+                                }
+                                const termsData = col.isLateFeeApplicable ? defaultPcts.map((p, idx) => {
                                     const tNum = idx + 1;
                                     const lateAmt = (col.termLateFees && col.termLateFees[tNum] !== undefined)
                                         ? Number(col.termLateFees[tNum])
                                         : (Number(col.lateFeeAmount) || 0);
-                                    return {
-                                        termNumber: tNum,
-                                        percentage: t.p,
-                                        amount: t.a,
-                                        lateFeeAmount: lateAmt
-                                    };
-                                }) : [{
-                                    termNumber: 1,
-                                    percentage: 100,
-                                    amount: amt,
-                                    lateFeeAmount: (col.termLateFees && col.termLateFees[1] !== undefined)
-                                        ? Number(col.termLateFees[1])
-                                        : (Number(col.lateFeeAmount) || 0)
-                                }]
-                            ) : [];
+                                    return { termNumber: tNum, percentage: p, amount: 0, lateFeeAmount: lateAmt };
+                                }) : [];
 
-                            requests.push(api.post('/fee-structures', {
-                                feeHeadId: col.feeHeadId,
-                                college: wizardContext.college,
-                                course: wizardContext.course,
-                                branch: wizardContext.branch,
-                                batch: wizardContext.batch,
-                                category: quotaName,
-                                studentYear: row.year,
-                                semester: row.semester,
-                                amount: amt,
-                                isScholarshipApplicable: config.scholarships?.[`${row.rowKey}_${col.id}`] || false,
-                                isTermsDivided: col.isLateFeeApplicable || false,
-                                lateFeeHead: col.isLateFeeApplicable ? defaultLateHead : null,
-                                terms: col.isLateFeeApplicable ? termsData : [],
-                                isGroupWiseLateFee: col.isLateFeeApplicable ? !!quotaGroupWise[quotaName] : false
-                            }));
+                                requests.push(api.post('/fee-structures', {
+                                    feeHeadId: col.feeHeadId,
+                                    college: wizardContext.college,
+                                    course: wizardContext.course,
+                                    branch: wizardContext.branch,
+                                    batch: wizardContext.batch,
+                                    category: quotaName,
+                                    studentYear: row.year,
+                                    semester: row.semester,
+                                    amount: 0,
+                                    isCategoryWise: true,
+                                    categoryAmounts: catAmountsPayload,
+                                    isScholarshipApplicable: config.scholarships?.[`${row.rowKey}_${col.id}`] || false,
+                                    isTermsDivided: col.isLateFeeApplicable || false,
+                                    lateFeeHead: col.isLateFeeApplicable ? defaultLateHead : null,
+                                    terms: col.isLateFeeApplicable ? termsData : [],
+                                    isGroupWiseLateFee: col.isLateFeeApplicable ? !!quotaGroupWise[quotaName] : false
+                                }));
+                            }
+                        } else {
+                            const rawAmt = config.amounts[amtKey];
+                            if (rawAmt !== undefined && rawAmt !== '' && !isNaN(Number(rawAmt)) && Number(rawAmt) > 0) {
+                                const amt = Number(rawAmt);
+                                const termObj = config.terms[amtKey];
+                                const tCount = col.termsCount > 0 ? col.termsCount : 1;
+                                const termsData = col.isLateFeeApplicable ? (
+                                    (tCount > 1 && termObj) ? termObj.data.map((t, idx) => {
+                                        const tNum = idx + 1;
+                                        const lateAmt = (col.termLateFees && col.termLateFees[tNum] !== undefined)
+                                            ? Number(col.termLateFees[tNum])
+                                            : (Number(col.lateFeeAmount) || 0);
+                                        return {
+                                            termNumber: tNum,
+                                            percentage: t.p,
+                                            amount: t.a,
+                                            lateFeeAmount: lateAmt
+                                        };
+                                    }) : [{
+                                        termNumber: 1,
+                                        percentage: 100,
+                                        amount: amt,
+                                        lateFeeAmount: (col.termLateFees && col.termLateFees[1] !== undefined)
+                                            ? Number(col.termLateFees[1])
+                                            : (Number(col.lateFeeAmount) || 0)
+                                    }]
+                                ) : [];
+
+                                requests.push(api.post('/fee-structures', {
+                                    feeHeadId: col.feeHeadId,
+                                    college: wizardContext.college,
+                                    course: wizardContext.course,
+                                    branch: wizardContext.branch,
+                                    batch: wizardContext.batch,
+                                    category: quotaName,
+                                    studentYear: row.year,
+                                    semester: row.semester,
+                                    amount: amt,
+                                    isCategoryWise: false,
+                                    isScholarshipApplicable: config.scholarships?.[`${row.rowKey}_${col.id}`] || false,
+                                    isTermsDivided: col.isLateFeeApplicable || false,
+                                    lateFeeHead: col.isLateFeeApplicable ? defaultLateHead : null,
+                                    terms: col.isLateFeeApplicable ? termsData : [],
+                                    isGroupWiseLateFee: col.isLateFeeApplicable ? !!quotaGroupWise[quotaName] : false
+                                }));
+                            }
                         }
                     }
                 }
@@ -998,6 +1094,7 @@ const FeeConfiguration = () => {
             setMetadata(response.data.hierarchy || response.data);
             if (response.data.batches) setBatches(response.data.batches);
             if (response.data.categories) setCategories(response.data.categories);
+            if (response.data.casteCategories) setCastes(response.data.casteCategories);
             if (response.data.categoryMapping) setCategoryMapping(response.data.categoryMapping);
             if (response.data.collegeCodes) setCollegeCodes(response.data.collegeCodes);
         } catch (error) { console.error('Error fetching metadata', error); }
@@ -1378,6 +1475,7 @@ const FeeConfiguration = () => {
                         feeHeadId: fh._id,
                         isLateFeeApplicable: fh.isTermsDivided || false,
                         isScholarshipApplicable: fh.isScholarshipApplicable || false,
+                        isCategoryWise: fh.isCategoryWise || false,
                         termsCount: fh.termsCount || 0,
                         lateFeeAmount: fh.lateFeeAmount || 0,
                         termLateFees: Object.keys(termLateFees).length > 0 ? termLateFees : {}
@@ -1407,6 +1505,7 @@ const FeeConfiguration = () => {
                 }
 
                 const amounts = {};
+                const categoryAmounts = {};
                 const scholarships = {};
                 const terms = {};
 
@@ -1419,6 +1518,11 @@ const FeeConfiguration = () => {
                                 const rowKey = item.semester ? `${yr}-S${item.semester}` : `${yr}-Y`;
                                 const amtKey = `${rowKey}_${colId}`;
                                 amounts[amtKey] = item.amount;
+                                if (item.isCategoryWise && item.categoryAmounts) {
+                                    Object.entries(item.categoryAmounts).forEach(([catKey, catVal]) => {
+                                        categoryAmounts[`${rowKey}_${colId}_${catKey}`] = catVal;
+                                    });
+                                }
                                 scholarships[amtKey] = item.isScholarshipApplicable || false;
 
                                 if (item.isTermsDivided && item.terms && item.terms.length > 0) {
@@ -1435,6 +1539,7 @@ const FeeConfiguration = () => {
                 newQuotaConfigs[catName] = {
                     columns,
                     amounts,
+                    categoryAmounts,
                     scholarships,
                     terms
                 };
@@ -1557,12 +1662,14 @@ const FeeConfiguration = () => {
                 code: fhCode,
                 isScholarshipApplicable: st.isScholarshipApplicable,
                 isTermsDivided: st.isTermsDivided,
+                isCategoryWise: !!st.isCategoryWise,
                 termsCount: st.terms?.length || 0,
                 lateFeeAmount: st.terms ? (st.terms.find(t => Number(t.lateFeeAmount) > 0)?.lateFeeAmount || 0) : 0
             };
         } else {
             if (st.isScholarshipApplicable) qGrp.feeHeadsMap[fhId].isScholarshipApplicable = true;
             if (st.isTermsDivided) qGrp.feeHeadsMap[fhId].isTermsDivided = true;
+            if (st.isCategoryWise) qGrp.feeHeadsMap[fhId].isCategoryWise = true;
             if (st.terms?.length) {
                 qGrp.feeHeadsMap[fhId].termsCount = Math.max(qGrp.feeHeadsMap[fhId].termsCount || 0, st.terms.length);
                 const lfa = st.terms.find(t => Number(t.lateFeeAmount) > 0)?.lateFeeAmount || 0;
@@ -1577,6 +1684,8 @@ const FeeConfiguration = () => {
         const item = {
             id: st._id,
             amount: Number(st.amount) || 0,
+            isCategoryWise: !!st.isCategoryWise,
+            categoryAmounts: st.categoryAmounts || {},
             semester: st.semester,
             terms: st.terms,
             isTermsDivided: st.isTermsDivided,
@@ -2369,7 +2478,12 @@ const FeeConfiguration = () => {
                                                                                                              <tr key={fh._id} className="hover:bg-gray-50/80">
                                                                                                                  <td className="p-2.5 border-r border-gray-200 align-top space-y-1 text-left bg-gray-50">
                                                                                                                      <div className="font-bold text-gray-900 text-xs">{fh.name}</div>
-                                                                                                                     <div className="flex items-center justify-start gap-1.5 text-[10px] text-gray-600">
+                                                                                                                     <div className="flex flex-wrap items-center justify-start gap-1.5 text-[10px] text-gray-600">
+                                                                                                                         {fh.isCategoryWise && (
+                                                                                                                             <span className="bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-bold border border-indigo-200">
+                                                                                                                                 Category Wise
+                                                                                                                             </span>
+                                                                                                                         )}
                                                                                                                          {fh.isTermsDivided && (
                                                                                                                              <span className="bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-bold border border-blue-200">
                                                                                                                                  Terms: {fh.termsCount || 'Divided'}
@@ -2389,9 +2503,20 @@ const FeeConfiguration = () => {
                                                                                                                      const terms = matchItem?.terms || [];
                                                                                                                      return (
                                                                                                                          <td key={rowInfo.rowKey} className="p-2 border-r border-gray-200 align-top space-y-1 text-center">
-                                                                                                                             <div className="font-mono font-bold text-gray-800 text-xs">
-                                                                                                                                 {amt > 0 ? `₹${amt.toLocaleString('en-IN')}` : <span className="text-gray-300 font-normal italic">-</span>}
-                                                                                                                             </div>
+                                                                                                                             {matchItem?.isCategoryWise && matchItem?.categoryAmounts ? (
+                                                                                                                                 <div className="space-y-0.5 text-left">
+                                                                                                                                     {Object.entries(matchItem.categoryAmounts).map(([cName, cAmt]) => (
+                                                                                                                                         <div key={cName} className="flex items-center justify-between gap-1 text-[10px] bg-indigo-50/60 border border-indigo-100 px-1.5 py-0.5 rounded">
+                                                                                                                                             <span className="font-bold text-indigo-800 uppercase">{cName}</span>
+                                                                                                                                             <span className="font-mono font-bold text-gray-800">₹{Number(cAmt || 0).toLocaleString('en-IN')}</span>
+                                                                                                                                         </div>
+                                                                                                                                     ))}
+                                                                                                                                 </div>
+                                                                                                                             ) : (
+                                                                                                                                 <div className="font-mono font-bold text-gray-800 text-xs">
+                                                                                                                                     {amt > 0 ? `₹${amt.toLocaleString('en-IN')}` : <span className="text-gray-300 font-normal italic">-</span>}
+                                                                                                                                 </div>
+                                                                                                                             )}
                                                                                                                              {matchItem?.isTermsDivided && terms.length > 0 && (
                                                                                                                                  <div className="flex flex-wrap items-center justify-center gap-1 mt-1">
                                                                                                                                      {terms.map(t => (
@@ -2406,7 +2531,11 @@ const FeeConfiguration = () => {
                                                                                                                      );
                                                                                                                  })}
                                                                                                                  <td className="p-2.5 border-r border-gray-200 font-mono font-bold text-blue-900 text-center">
-                                                                                                                     ₹{fhTotal.toLocaleString('en-IN')}
+                                                                                                                     {fh.isCategoryWise ? (
+                                                                                                                         <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">Category Wise</span>
+                                                                                                                     ) : (
+                                                                                                                         `₹${fhTotal.toLocaleString('en-IN')}`
+                                                                                                                     )}
                                                                                                                  </td>
                                                                                                              </tr>
                                                                                                          );
@@ -2814,11 +2943,14 @@ const FeeConfiguration = () => {
                                                                                             </thead>
                                                                                             <tbody className="divide-y divide-gray-100">
                                                                                                 {currentConfig.columns.map(col => {
+                                                                                                    const colCats = col.isCategoryWise ? getColumnCategories(col.id, currentConfig, matrixRows) : [];
                                                                                                     let rowTotal = 0;
-                                                                                                    matrixRows.forEach(row => {
-                                                                                                        const amtKey = `${row.rowKey}_${col.id}`;
-                                                                                                        rowTotal += Number(currentConfig.amounts[amtKey]) || 0;
-                                                                                                    });
+                                                                                                    if (!col.isCategoryWise) {
+                                                                                                        matrixRows.forEach(row => {
+                                                                                                            const amtKey = `${row.rowKey}_${col.id}`;
+                                                                                                            rowTotal += Number(currentConfig.amounts[amtKey]) || 0;
+                                                                                                        });
+                                                                                                    }
                                                                                                     return (
                                                                                                         <tr key={col.id} className="hover:bg-gray-50/80">
                                                                                                             <td className="p-2.5 border-r border-gray-200 align-top text-left bg-gray-50">
@@ -2881,6 +3013,17 @@ const FeeConfiguration = () => {
                                                                                                                                 <span className="font-semibold text-gray-800">Scholarship (All Years)</span>
                                                                                                                             </label>
                                                                                                                         </div>
+                                                                                                                        <div className="flex items-center justify-between">
+                                                                                                                            <label className="flex items-center gap-1 cursor-pointer select-none">
+                                                                                                                                <input
+                                                                                                                                    type="checkbox"
+                                                                                                                                    checked={col.isCategoryWise || false}
+                                                                                                                                    onChange={e => updateColumnInActiveQuota(quotaName, col.id, 'isCategoryWise', e.target.checked)}
+                                                                                                                                    className="rounded text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
+                                                                                                                                />
+                                                                                                                                <span className="font-semibold text-indigo-800">Category Wise (SDMS)</span>
+                                                                                                                            </label>
+                                                                                                                        </div>
                                                                                                                     </div>
                                                                                                                 </div>
                                                                                                             </td>
@@ -2891,14 +3034,42 @@ const FeeConfiguration = () => {
                                                                                                                 const termObj = currentConfig.terms[amtKey];
                                                                                                                 return (
                                                                                                                     <td key={row.rowKey} className="p-2 border-r border-gray-200 align-top space-y-1 text-center">
-                                                                                                                        <input
-                                                                                                                            type="number"
-                                                                                                                            placeholder="₹ Amount"
-                                                                                                                            className="w-full border border-gray-300 p-1.5 rounded text-xs focus:ring-1 focus:ring-blue-500 outline-none text-center"
-                                                                                                                            value={val}
-                                                                                                                            onChange={e => updateAmountInActiveQuota(quotaName, row.rowKey, col.id, e.target.value)}
-                                                                                                                            disabled={!col.feeHeadId}
-                                                                                                                        />
+                                                                                                                        {col.isCategoryWise ? (
+                                                                                                                            <div className="space-y-1.5 text-left">
+                                                                                                                                {colCats.length === 0 ? (
+                                                                                                                                    <span className="text-[10px] text-amber-600 italic block text-center">No categories in SDMS</span>
+                                                                                                                                ) : (
+                                                                                                                                    colCats.map(catName => {
+                                                                                                                                        const catKey = `${row.rowKey}_${col.id}_${catName}`;
+                                                                                                                                        const catVal = currentConfig.categoryAmounts?.[catKey] ?? '';
+                                                                                                                                        return (
+                                                                                                                                            <div key={catName} className="flex items-center gap-1">
+                                                                                                                                                <span className="text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-1 rounded min-w-[44px] text-center shrink-0 uppercase">
+                                                                                                                                                    {catName}
+                                                                                                                                                </span>
+                                                                                                                                                <input
+                                                                                                                                                    type="number"
+                                                                                                                                                    placeholder="₹"
+                                                                                                                                                    className="w-full border border-gray-300 p-1 rounded text-xs focus:ring-1 focus:ring-indigo-500 outline-none text-center"
+                                                                                                                                                    value={catVal}
+                                                                                                                                                    onChange={e => updateCategoryAmountInActiveQuota(quotaName, row.rowKey, col.id, catName, e.target.value)}
+                                                                                                                                                    disabled={!col.feeHeadId}
+                                                                                                                                                />
+                                                                                                                                            </div>
+                                                                                                                                        );
+                                                                                                                                    })
+                                                                                                                                )}
+                                                                                                                            </div>
+                                                                                                                        ) : (
+                                                                                                                            <input
+                                                                                                                                type="number"
+                                                                                                                                placeholder="₹ Amount"
+                                                                                                                                className="w-full border border-gray-300 p-1.5 rounded text-xs focus:ring-1 focus:ring-blue-500 outline-none text-center"
+                                                                                                                                value={val}
+                                                                                                                                onChange={e => updateAmountInActiveQuota(quotaName, row.rowKey, col.id, e.target.value)}
+                                                                                                                                disabled={!col.feeHeadId}
+                                                                                                                            />
+                                                                                                                        )}
                                                                                                                         {col.isScholarshipApplicable && (
                                                                                                                             <label className="flex items-center justify-center gap-1 mt-1.5 cursor-pointer select-none text-[10px] text-gray-600">
                                                                                                                                 <input
@@ -2911,7 +3082,7 @@ const FeeConfiguration = () => {
                                                                                                                                 <span>Scholarship</span>
                                                                                                                             </label>
                                                                                                                         )}
-                                                                                                                        {col.isLateFeeApplicable && col.termsCount > 1 && nVal > 0 && termObj && termObj.data && termObj.data.length > 0 && (
+                                                                                                                        {!col.isCategoryWise && col.isLateFeeApplicable && col.termsCount > 1 && nVal > 0 && termObj && termObj.data && termObj.data.length > 0 && (
                                                                                                                             <div className="flex flex-wrap items-center justify-center gap-1 mt-1">
                                                                                                                                 {termObj.data.map((t, tidx) => (
                                                                                                                                     <div key={tidx} className="bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded flex items-center gap-1 text-[10px] whitespace-nowrap">
@@ -2924,8 +3095,25 @@ const FeeConfiguration = () => {
                                                                                                                     </td>
                                                                                                                 );
                                                                                                             })}
-                                                                                                            <td className="p-2.5 border-r border-gray-200 font-mono font-bold text-blue-900 text-center">
-                                                                                                                ₹{rowTotal.toLocaleString('en-IN')}
+                                                                                                            <td className="p-2.5 border-r border-gray-200 font-mono font-bold text-blue-900 text-center align-top">
+                                                                                                                {col.isCategoryWise ? (
+                                                                                                                    <div className="space-y-1 text-left">
+                                                                                                                        {colCats.map(catName => {
+                                                                                                                            let catTotal = 0;
+                                                                                                                            matrixRows.forEach(row => {
+                                                                                                                                catTotal += Number(currentConfig.categoryAmounts?.[`${row.rowKey}_${col.id}_${catName}`]) || 0;
+                                                                                                                            });
+                                                                                                                            return (
+                                                                                                                                <div key={catName} className="flex items-center justify-between gap-1 text-[10px] bg-indigo-50/70 px-1.5 py-0.5 rounded">
+                                                                                                                                    <span className="font-bold text-indigo-800 uppercase">{catName}</span>
+                                                                                                                                    <span className="font-mono font-bold text-blue-900">₹{catTotal.toLocaleString('en-IN')}</span>
+                                                                                                                                </div>
+                                                                                                                            );
+                                                                                                                        })}
+                                                                                                                    </div>
+                                                                                                                ) : (
+                                                                                                                    `₹${rowTotal.toLocaleString('en-IN')}`
+                                                                                                                )}
                                                                                                             </td>
                                                                                                         </tr>
                                                                                                     );
