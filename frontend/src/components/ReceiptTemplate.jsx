@@ -107,17 +107,17 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                         <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>PIN / Adm</span>
                         <strong style={{ textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.pin_no || '-'} / {student.admission_number}</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
-                        <strong style={{ wordBreak: 'break-word', minWidth: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
+                        <strong style={{ flex: 1, wordBreak: 'break-word', minWidth: 0 }}>
                             {student.course} - {student.branch}{formatStudentYears(items)}
                         </strong>
-                        <strong style={{ textAlign: 'right', textTransform: 'uppercase', flexShrink: 0 }}>
+                        <strong style={{ textAlign: 'right', textTransform: 'uppercase', flexShrink: 0, whiteSpace: 'nowrap' }}>
                             {items[0].paymentMode}
                         </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
-                        <span style={{ fontWeight: '600' }}>{formattedDate}, {formattedTime}</span>
-                        <strong style={{ fontFamily: 'monospace', fontSize: baseFont, textAlign: 'right', wordBreak: 'break-all' }}>
+                        <span style={{ fontWeight: '600', whiteSpace: 'nowrap', flexShrink: 0 }}>{formattedDate}, {formattedTime}</span>
+                        <strong style={{ fontFamily: 'monospace', fontSize: is58 ? '8.5px' : '9.5px', textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}>
                             {primary.receiptNumber}
                         </strong>
                     </div>
@@ -142,7 +142,11 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                                     <td style={{ padding: '3.5px 2px', verticalAlign: 'top' }}>{index + 1}.</td>
                                     <td style={{ padding: '3.5px 2px', verticalAlign: 'top', wordBreak: 'break-word' }}>
                                         <div style={{ fontWeight: '700' }}>{displayName}</div>
-                                        {item.remarks && <div style={{ fontSize: is58 ? '7px' : '7.5px', fontStyle: 'italic', marginTop: '1px' }}>{item.remarks}</div>}
+                                        {item.remarks && (
+                                            <div style={{ fontSize: is58 ? '7px' : '7.5px', fontStyle: 'italic', marginTop: '1px', lineHeight: '1.3', overflowWrap: 'anywhere' }}>
+                                                {item.remarks}
+                                            </div>
+                                        )}
                                     </td>
                                     <td style={{ padding: '3.5px 2px', textAlign: 'right', fontWeight: '700', verticalAlign: 'top', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                                         {Number(item.amount || 0).toLocaleString('en-IN')}
