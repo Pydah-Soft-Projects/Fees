@@ -2241,33 +2241,71 @@ const FeeCollection = () => {
                                     </div>
                                 </div>
 
-                                {/* --- CONDONATION FEE (DISPLAY ONLY) --- */}
-                                {student?.emsCondonation?.enabled && Number(student.emsCondonation.amount) > 0 && (
-                                    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 shadow-xs animate-fadeIn">
-                                        <div className="flex items-center gap-2.5">
-                                            <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800 border border-amber-300">
-                                                Condonation Fee
-                                            </span>
-                                            <span
-                                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
-                                                    student.emsCondonation.paid
-                                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                                        : 'bg-rose-100 text-rose-800 border-rose-300'
-                                                }`}
-                                            >
-                                                {student.emsCondonation.paid ? 'Paid' : 'Not Paid'}
-                                            </span>
-                                            <span className="text-[11px] font-medium text-amber-900">
-                                                {student.emsCondonation.paid
-                                                    ? 'Condonation fee paid'
-                                                    : 'Condonation fee needed to be collected'}
-                                            </span>
+                                {/* --- CONDONATION FEE (DISPLAY ONLY — FROM SAVED EMS RECORDS) --- */}
+                                {(student?.emsCondonations?.length
+                                    ? student.emsCondonations
+                                    : student?.emsCondonation?.enabled && Number(student.emsCondonation.amount) > 0
+                                      ? [student.emsCondonation]
+                                      : []
+                                ).map((cond, idx) => {
+                                    const hasConcession =
+                                        cond.paidAmount != null &&
+                                        Number(cond.paidAmount) !== Number(cond.amount);
+                                    return (
+                                        <div
+                                            key={`${cond.academicYearLabel || 'ay'}-${cond.semester || 'sem'}-${idx}`}
+                                            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 shadow-xs animate-fadeIn"
+                                        >
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                                <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800 border border-amber-300">
+                                                    Condonation Fee
+                                                </span>
+                                                {(cond.academicYearLabel || cond.semester) && (
+                                                    <span className="inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-900 border border-amber-200">
+                                                        {[cond.academicYearLabel, cond.semester ? `Sem ${cond.semester}` : null]
+                                                            .filter(Boolean)
+                                                            .join(' • ')}
+                                                    </span>
+                                                )}
+                                                <span
+                                                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
+                                                        cond.paid
+                                                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                                            : 'bg-rose-100 text-rose-800 border-rose-300'
+                                                    }`}
+                                                >
+                                                    {cond.paid ? 'Paid' : 'Not Paid'}
+                                                </span>
+                                                <span className="text-[11px] font-medium text-amber-900">
+                                                    {cond.paid
+                                                        ? 'Condonation fee paid'
+                                                        : 'Condonation fee needed to be collected'}
+                                                </span>
+                                                {cond.remarks && (
+                                                    <span className="text-[11px] italic text-amber-800">
+                                                        ({cond.remarks})
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="flex items-baseline gap-2 text-right tabular-nums">
+                                                {cond.paid && hasConcession ? (
+                                                    <>
+                                                        <span className="text-xs text-gray-500 line-through">
+                                                            ₹{fmtAmount(cond.amount)}
+                                                        </span>
+                                                        <span className="text-base font-bold text-emerald-700">
+                                                            ₹{fmtAmount(cond.paidAmount)}
+                                                        </span>
+                                                    </>
+                                                ) : (
+                                                    <span className="text-base font-bold text-gray-900">
+                                                        ₹{fmtAmount(cond.amount)}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
-                                        <div className="text-base font-bold text-gray-900 tabular-nums">
-                                            ₹{fmtAmount(student.emsCondonation.amount)}
-                                        </div>
-                                    </div>
-                                )}
+                                    );
+                                })}
 
                                 {/* --- YEAR WISE STATS CARDS --- */}
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 animate-fadeIn">

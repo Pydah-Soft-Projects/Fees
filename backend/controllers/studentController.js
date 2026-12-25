@@ -435,31 +435,48 @@ const getStudentByAdmissionNumber = async (req, res) => {
       }
     }
 
-    // Fetch EMS Due Management condonation fee (display only)
+    // Fetch EMS Due Management condonation fee (display only, only when saved in EMS)
     try {
       const [dueOverrideRows] = await db.query(
-        `SELECT condonationEnabled, condonationAmount, condonationPaid, eligibility_status, updatedBy, updatedAt
+        `SELECT condonationEnabled, condonationAmount, condonationPaid,
+                condonation_paid_amount, condonation_remarks,
+                academic_year_id, academic_year_label, semester,
+                eligibility_status, updatedBy, updatedAt
          FROM due_management_overrides
-         WHERE studentId = ? OR admissionNumber = ? OR (pinNo IS NOT NULL AND pinNo = ?)
-         ORDER BY (studentId = ?) DESC, id DESC
-         LIMIT 1`,
+         WHERE (studentId = ? OR admissionNumber = ? OR (pinNo IS NOT NULL AND pinNo = ?))
+           AND condonationEnabled = 1
+           AND condonationAmount IS NOT NULL
+           AND condonationAmount > 0
+         ORDER BY (studentId = ?) DESC,
+                  COALESCE(academic_year_label, '') DESC,
+                  COALESCE(semester, 0) DESC,
+                  id DESC`,
         [rows[0].id, rows[0].admission_number, rows[0].pin_no || '', rows[0].id]
       );
-      if (dueOverrideRows.length > 0 && dueOverrideRows[0].condonationEnabled) {
-        rows[0].emsCondonation = {
-          enabled: Boolean(dueOverrideRows[0].condonationEnabled),
-          amount: dueOverrideRows[0].condonationAmount != null ? Number(dueOverrideRows[0].condonationAmount) : 0,
-          paid: Boolean(dueOverrideRows[0].condonationPaid),
-          eligibilityStatus: dueOverrideRows[0].eligibility_status || null,
-          updatedBy: dueOverrideRows[0].updatedBy || null,
-          updatedAt: dueOverrideRows[0].updatedAt || null,
-        };
+      if (dueOverrideRows.length > 0) {
+        const mapped = dueOverrideRows.map((r) => ({
+          enabled: Boolean(r.condonationEnabled),
+          amount: r.condonationAmount != null ? Number(r.condonationAmount) : 0,
+          paid: Boolean(r.condonationPaid),
+          paidAmount: r.condonation_paid_amount != null ? Number(r.condonation_paid_amount) : null,
+          remarks: r.condonation_remarks || null,
+          academicYearId: r.academic_year_id != null ? Number(r.academic_year_id) : null,
+          academicYearLabel: r.academic_year_label || null,
+          semester: r.semester != null ? Number(r.semester) : null,
+          eligibilityStatus: r.eligibility_status || null,
+          updatedBy: r.updatedBy || null,
+          updatedAt: r.updatedAt || null,
+        }));
+        rows[0].emsCondonation = mapped[0];
+        rows[0].emsCondonations = mapped;
       } else {
         rows[0].emsCondonation = null;
+        rows[0].emsCondonations = [];
       }
     } catch (_dueErr) {
       // Non-fatal if due_management_overrides table does not exist in this environment
       rows[0].emsCondonation = null;
+      rows[0].emsCondonations = [];
     }
 
     res.json(rows[0]);
