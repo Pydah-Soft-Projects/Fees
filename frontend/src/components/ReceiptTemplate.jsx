@@ -177,17 +177,6 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                     <span>₹{totalAmount.toLocaleString('en-IN')}</span>
                 </div>
 
-                {/* Signatory */}
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px', paddingBottom: '6px', borderBottom: '1px dashed #000' }}>
-                    <div style={{ textAlign: 'center', fontSize: is58 ? '7px' : '8px', minWidth: is58 ? '95px' : '115px', maxWidth: '65%' }}>
-                        <div style={{ height: '16px' }}></div>
-                        <div style={{ borderTop: '1px solid #000', paddingTop: '2.5px', fontWeight: '800', textTransform: 'uppercase', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {primary.collectedByName || 'PADALA AJAYAKUMAR'}
-                        </div>
-                        <div style={{ fontWeight: '600', marginTop: '1px' }}>Authorized Signatory</div>
-                    </div>
-                </div>
-
                 {/* Footer */}
                 <div style={{ textAlign: 'center', marginTop: '5px', fontSize: is58 ? '6.5px' : '7.5px' }}>
                     <div style={{ fontWeight: '700', letterSpacing: '0.2px' }}>Powered by Campo · www.campo.co.in</div>
