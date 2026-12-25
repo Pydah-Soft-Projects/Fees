@@ -99,14 +99,6 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
 
                 {/* Receipt & Student Info */}
                 <div style={{ padding: '6px 0', borderBottom: '1.5px dashed #000', fontSize: smallFont, display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
-                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Rcpt No</span>
-                        <strong style={{ fontFamily: 'monospace', fontSize: baseFont, textAlign: 'right', wordBreak: 'break-all' }}>{primary.receiptNumber}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
-                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Date</span>
-                        <strong style={{ textAlign: 'right' }}>{formattedDate}, {formattedTime}</strong>
-                    </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
                         <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Name</span>
                         <strong style={{ textTransform: 'uppercase', textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.student_name}</strong>
@@ -115,13 +107,19 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                         <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>PIN / Adm</span>
                         <strong style={{ textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.pin_no || '-'} / {student.admission_number}</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
-                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Course</span>
-                        <strong style={{ textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{student.course} - {student.branch}{formatStudentYears(items)}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
+                        <strong style={{ wordBreak: 'break-word', minWidth: 0 }}>
+                            {student.course} - {student.branch}{formatStudentYears(items)}
+                        </strong>
+                        <strong style={{ textAlign: 'right', textTransform: 'uppercase', flexShrink: 0 }}>
+                            {items[0].paymentMode}
+                        </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
-                        <span style={{ fontWeight: '600', width: labelWidth, flexShrink: 0 }}>Pay Mode</span>
-                        <strong style={{ textAlign: 'right', textTransform: 'uppercase' }}>{items[0].paymentMode}</strong>
+                        <span style={{ fontWeight: '600' }}>{formattedDate}, {formattedTime}</span>
+                        <strong style={{ fontFamily: 'monospace', fontSize: baseFont, textAlign: 'right', wordBreak: 'break-all' }}>
+                            {primary.receiptNumber}
+                        </strong>
                     </div>
                 </div>
 
