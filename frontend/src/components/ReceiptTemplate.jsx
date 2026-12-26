@@ -114,6 +114,11 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                         <span style={{ textAlign: 'right', flexShrink: 0, whiteSpace: 'nowrap' }}>
                             <span style={{ fontWeight: '600' }}>Mode: </span>
                             <strong style={{ textTransform: 'uppercase' }}>{items[0].paymentMode}</strong>
+                            {['Payment Gateway', 'UPI'].includes(items[0].paymentMode) && (items[0].referenceNo || items[0].gatewayPaymentId) && (
+                                <span style={{ display: 'block', fontFamily: 'monospace', fontSize: is58 ? '7.5px' : '8px', color: '#222' }}>
+                                    Ref: {items[0].referenceNo || items[0].gatewayPaymentId}
+                                </span>
+                            )}
                         </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' }}>
@@ -420,6 +425,11 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                         <div>
                             <div style={{ fontSize: '6.5px', color: '#555', fontWeight: '600', lineHeight: '1.1' }}>Payment Mode</div>
                             <strong style={{ fontSize: '8px', color: '#000', display: 'block', marginTop: '1px' }}>{items[0].paymentMode}</strong>
+                            {['Payment Gateway', 'UPI'].includes(items[0].paymentMode) && (items[0].referenceNo || items[0].gatewayPaymentId) && (
+                                <div style={{ fontSize: '6.5px', color: '#444', fontFamily: 'monospace', marginTop: '1px', wordBreak: 'break-all' }}>
+                                    Ref: {items[0].referenceNo || items[0].gatewayPaymentId}
+                                </div>
+                            )}
                         </div>
                     </div>
 
