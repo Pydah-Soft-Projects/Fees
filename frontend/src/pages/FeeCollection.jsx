@@ -65,6 +65,7 @@ const FeeCollection = () => {
     const [receiptSettings, setReceiptSettings] = useState(null);
     const [viewFilterYear, setViewFilterYear] = useState('ALL');
     const [viewFilterStatus, setViewFilterStatus] = useState('ACTIVE');
+    const [hoveredActiveDueYear, setHoveredActiveDueYear] = useState(null);
     const [globalFeeHeads, setGlobalFeeHeads] = useState([]);
 
     // Multi-Select State
@@ -2327,7 +2328,7 @@ const FeeCollection = () => {
 
                                         // Initialize with all display years
                                         for (let i = 1; i <= maxDisplayYear; i++) {
-                                            yearWiseStats[i] = { total: 0, paid: 0, due: 0, year: i };
+                                            yearWiseStats[i] = { total: 0, paid: 0, due: 0, activeDue: 0, activeBreakdown: [], year: i };
                                         }
 
                                         // Add years from feeDetails
@@ -2336,24 +2337,46 @@ const FeeCollection = () => {
                                             const y = curr.studentYear;
                                             // Skip future years beyond the student's current year if restricted
                                             if (restrictToCurrentYear && Number(y) > Number(student.current_year || 1)) return;
-                                            if (!yearWiseStats[y]) yearWiseStats[y] = { total: 0, paid: 0, due: 0, year: y };
+                                            if (!yearWiseStats[y]) yearWiseStats[y] = { total: 0, paid: 0, due: 0, activeDue: 0, activeBreakdown: [], year: y };
                                             yearWiseStats[y].total += Number(curr.totalAmount || 0);
                                             yearWiseStats[y].paid += Number(curr.paidAmount || 0);
                                             yearWiseStats[y].due += Number(curr.dueAmount || 0);
+                                            const feeCode = String(curr.feeHeadCode || '').toUpperCase();
+                                            const isServiceFee = feeCode === 'HST01' || feeCode === 'TRN' || feeCode === 'TRN01';
+                                            const isScholarEligible = String(curr.studentScholarStatus || '').toLowerCase() === 'eligible';
+                                            const excludeScholarshipItem = isScholarEligible && Boolean(curr.isScholarshipApplicable) && !isServiceFee;
+                                            const itemActive = excludeScholarshipItem ? 0 : Number(curr.activeDue || 0);
+                                            if (!excludeScholarshipItem) {
+                                                yearWiseStats[y].activeDue += itemActive;
+                                            }
+                                            if (itemActive > 0 || excludeScholarshipItem) {
+                                                yearWiseStats[y].activeBreakdown.push({
+                                                    name: curr.feeHeadName || 'Fee',
+                                                    activeDue: itemActive,
+                                                    dueAmount: Number(curr.dueAmount || 0),
+                                                    excludedByScholarship: excludeScholarshipItem
+                                                });
+                                            }
                                         });
                                         const sortedYearStats = Object.values(yearWiseStats).sort((a, b) => Number(a.year) - Number(b.year));
 
                                         if (sortedYearStats.length === 0) return null;
 
-                                        return sortedYearStats.map(stat => (
+                                        return sortedYearStats.map(stat => {
+                                            const isPrevYear = Number(stat.year) < Number(student.current_year || 1);
+                                            const activeLabel = isPrevYear ? 'Previous Due' : 'Active Due';
+                                            const isInfoHovered = String(hoveredActiveDueYear) === String(stat.year);
+                                            return (
                                             <div
                                                 key={stat.year}
                                                 onClick={() => setViewFilterYear(String(stat.year))}
-                                                className={`bg-white p-4 rounded-xl border transition-all relative overflow-hidden group cursor-pointer ${String(viewFilterYear) === String(stat.year) ? 'ring-2 ring-blue-500 shadow-md border-blue-500' : 'border-gray-200 shadow-sm hover:shadow-md hover:border-blue-300'}`}
+                                                className={`bg-white p-4 rounded-xl border transition-all relative group cursor-pointer ${isInfoHovered ? 'z-30' : 'z-10'} ${String(viewFilterYear) === String(stat.year) ? 'ring-2 ring-blue-500 shadow-md border-blue-500' : 'border-gray-200 shadow-sm hover:shadow-md hover:border-blue-300'}`}
                                             >
-                                                <div className={`absolute top-0 right-0 w-16 h-16 bg-gradient-to-br from-transparent ${stat.due > 0 ? 'to-red-50/50' : 'to-green-50/50'} rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110`}></div>
+                                                <div className="absolute inset-0 overflow-hidden rounded-xl pointer-events-none">
+                                                    <div className={`absolute top-0 right-0 w-16 h-16 bg-gradient-to-br from-transparent ${stat.due > 0 ? 'to-red-50/50' : 'to-green-50/50'} rounded-bl-full -mr-4 -mt-4 transition-transform group-hover:scale-110`}></div>
+                                                </div>
 
-                                                <div className="flex justify-between items-center mb-3">
+                                                <div className="flex justify-between items-center mb-3 relative z-10">
                                                     <div className="flex items-center gap-2">
                                                         <span className={`flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-bold ${stat.due > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
                                                             Y{stat.year}
@@ -2363,12 +2386,62 @@ const FeeCollection = () => {
                                                     {stat.due <= 0 && <span className="text-[9px] bg-green-50 text-green-600 px-1.5 py-0.5 rounded border border-green-100 font-bold uppercase">Paid</span>}
                                                 </div>
 
-                                                <div className="space-y-1 relative z-10">
+                                                <div className="space-y-1 relative z-20">
                                                     <div className="flex justify-between items-end">
                                                         <span className="text-[10px] font-semibold text-gray-400 uppercase">Balance</span>
                                                         <span className={`text-lg font-extrabold font-mono leading-none ${stat.due > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{fmtAmount(stat.due)}</span>
                                                     </div>
-                                                    <div className="flex justify-between items-center text-[10px] text-gray-400 pt-1">
+                                                    <div className="flex justify-between items-center text-[10px] pt-1 relative">
+                                                        <div
+                                                            className="inline-flex items-center gap-1 relative"
+                                                            onMouseEnter={() => setHoveredActiveDueYear(stat.year)}
+                                                            onMouseLeave={() => setHoveredActiveDueYear(null)}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <span className="font-semibold text-amber-600 uppercase">{activeLabel}</span>
+                                                            <span
+                                                                className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-amber-100 text-amber-700 text-[9px] font-bold cursor-help border border-amber-200 hover:bg-amber-200 transition-colors"
+                                                                aria-label={`${activeLabel} breakdown`}
+                                                            >
+                                                                i
+                                                            </span>
+
+                                                            {isInfoHovered && (
+                                                                <div className="absolute left-0 top-full mt-1.5 w-60 bg-gray-900 text-white rounded-lg shadow-xl border border-gray-700 p-2.5 z-50 text-[10px] cursor-default">
+                                                                    <div className="font-bold text-amber-300 uppercase tracking-wider mb-1.5 pb-1 border-b border-gray-700 flex justify-between">
+                                                                        <span>Year {stat.year} {activeLabel}</span>
+                                                                        <span className="font-mono">₹{fmtAmount(stat.activeDue)}</span>
+                                                                    </div>
+                                                                    {stat.activeBreakdown.length === 0 ? (
+                                                                        <div className="text-gray-300 italic py-0.5">
+                                                                            No active dues for Year {stat.year}.
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="space-y-1 max-h-40 overflow-y-auto">
+                                                                            {stat.activeBreakdown.map((b, bIdx) => (
+                                                                                <div key={bIdx} className="flex justify-between items-start gap-2">
+                                                                                    <span className={`truncate ${b.excludedByScholarship ? 'text-gray-400 line-through' : 'text-gray-200'}`} title={b.name}>
+                                                                                        {b.name}
+                                                                                    </span>
+                                                                                    {b.excludedByScholarship ? (
+                                                                                        <span className="text-[9px] text-emerald-300 font-semibold whitespace-nowrap">
+                                                                                            Sch. Excluded
+                                                                                        </span>
+                                                                                    ) : (
+                                                                                        <span className="font-mono font-semibold text-white whitespace-nowrap">
+                                                                                            ₹{fmtAmount(b.activeDue)}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                        <span className={`font-bold font-mono ${stat.activeDue > 0 ? 'text-amber-600' : 'text-gray-400'}`}>{fmtAmount(stat.activeDue)}</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center text-[10px] text-gray-400 pt-0.5 border-t border-gray-100">
                                                         <span>Total: {fmtAmount(stat.total)}</span>
                                                         <span>Paid: <span className="text-gray-600 font-medium">{fmtAmount(stat.paid)}</span></span>
                                                     </div>
@@ -2376,7 +2449,8 @@ const FeeCollection = () => {
 
                                                 </div>
                                             </div>
-                                        ));
+                                            );
+                                        });
                                     })()}
                                 </div>
                                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden mb-6">

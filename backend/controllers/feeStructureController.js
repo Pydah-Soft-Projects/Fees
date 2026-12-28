@@ -47,6 +47,40 @@ const getCachedFeeHeads = async () => {
   return rows;
 };
 
+let defaultLateFeeCache = { at: 0, rows: null };
+const getCachedDefaultLateFeeConfigs = async () => {
+  if (defaultLateFeeCache.rows && Date.now() - defaultLateFeeCache.at < FEE_HEAD_CACHE_MS) {
+    return defaultLateFeeCache.rows;
+  }
+  const rows = await DefaultLateFeeConfig.find({ isActive: true }).lean();
+  defaultLateFeeCache = { at: Date.now(), rows };
+  return rows;
+};
+
+const semesterCache = new Map();
+const getCachedSemesters = async (college, course) => {
+  if (!college || !course) return [];
+  const key = `${college}|${course}`;
+  const cached = semesterCache.get(key);
+  if (cached && Date.now() - cached.at < FEE_HEAD_CACHE_MS) {
+    return cached.rows;
+  }
+  try {
+    const [rows] = await db.query(
+      `SELECT s.semester_number, s.start_date, s.year_of_study, c.name AS course_name, cl.name AS college_name, s.batch
+       FROM semesters s
+       JOIN courses c ON s.course_id = c.id
+       JOIN colleges cl ON s.college_id = cl.id
+       WHERE cl.name = ? AND c.name = ?`,
+      [college, course]
+    );
+    semesterCache.set(key, { at: Date.now(), rows: rows || [] });
+    return rows || [];
+  } catch {
+    return [];
+  }
+};
+
 const hasPositiveLateFeeAmount = (terms = []) =>
   Array.isArray(terms) && terms.some((t) => Number(t?.lateFeeAmount) > 0);
 
@@ -482,8 +516,8 @@ const getStudentFeeDetails = async (req, res) => {
     // That path hits SQL + fee Mongo + transport Mongo + hostel Mongo and made
     // Fee Collection student loads very slow. Sync only via POST /students/:id/sync-fees.
 
-    // 2–5. Fetch structures, demands, transactions, and fee heads in parallel
-    const [applicableStructures, rawStudentFees, transactions, feeHeads, serviceConfigs] = await Promise.all([
+    // 2–5. Fetch structures, demands, transactions, fee heads, term configs, and semester start dates in parallel
+    const [applicableStructures, rawStudentFees, transactions, feeHeads, serviceConfigs, defaultLateFeeConfigs, semesterRows] = await Promise.all([
       FeeStructure.find({
         college,
         course,
@@ -496,7 +530,9 @@ const getStudentFeeDetails = async (req, res) => {
       getCachedFeeHeads(),
       ServiceLateFeeConfig.find({ isActive: { $ne: false } })
         .select('type applicableFeeHead academicYear defaultTermsCount defaultTerms lateFeeRules')
-        .lean()
+        .lean(),
+      getCachedDefaultLateFeeConfigs(),
+      getCachedSemesters(college, course)
     ]);
 
     // Filter out orphan 'Default' college demands if student has demands matching their college
@@ -863,6 +899,100 @@ const getStudentFeeDetails = async (req, res) => {
         }
       });
     }
+
+    // E. Evaluate isActiveTerm & activeDue per fee item (matches Due Reports logic)
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const semesterMap = new Map();
+    for (const s of semesterRows) {
+      semesterMap.set(`${Number(s.semester_number)}|${String(s.batch)}|${Number(s.year_of_study)}`, s);
+    }
+
+    const resolveTermDueDateForStudent = (term, isServiceRule, studentYearVal, struct) => {
+      if (isServiceRule && !term.dueDateMode) return null;
+      const mode = term.dueDateMode === 'fixed' ? 'fixed' : 'offset';
+      if (mode === 'fixed') {
+        return term.fixedDueDate || null;
+      }
+      const batchVal = struct ? struct.batch : batch;
+      const batchKey = String(batchVal || '').split('-')[0].trim();
+      if (!batchKey) return null;
+
+      const targetSem = isServiceRule
+        ? (Number(term.referenceSemester) || 1)
+        : (Number(term.referenceSemester) || Number(struct?.semester) || 1);
+
+      const semMatch = semesterMap.get(`${targetSem}|${batchKey}|${Number(studentYearVal)}`);
+      if (!semMatch || !semMatch.start_date) return null;
+
+      const dueDate = new Date(semMatch.start_date);
+      dueDate.setDate(dueDate.getDate() + (Number(term.dueOffsetDays) || 0));
+      dueDate.setHours(0, 0, 0, 0);
+      return dueDate;
+    };
+
+    processedResults.forEach(item => {
+      const itemYear = Number(item.studentYear || 1);
+      const headIdStr = item.feeHeadId ? String(item.feeHeadId) : '';
+      const structKey = `${headIdStr}-${item.studentYear}-${item.semester || 'null'}`;
+      const matchedStructure = structureMap[structKey];
+      const serviceTerms = getServiceTerms(headIdStr, item.academicYear);
+      const isService = Boolean(serviceTerms) || /hostel|transport/i.test(String(item.feeHeadName || ''));
+      const termsCount = (item.terms || []).length;
+      const defCfg = defaultLateFeeConfigs.find(c => Number(c.termsCount) === termsCount);
+
+      if (itemYear < currentYear) {
+        item.activeDue = Number(item.dueAmount || 0);
+        if (Array.isArray(item.termBalances)) {
+          item.termBalances = item.termBalances.map(tb => ({ ...tb, isActiveTerm: true }));
+        }
+        return;
+      }
+
+      if (itemYear > currentYear) {
+        item.activeDue = 0;
+        if (Array.isArray(item.termBalances)) {
+          item.termBalances = item.termBalances.map(tb => ({ ...tb, isActiveTerm: false }));
+        }
+        return;
+      }
+
+      let itemActiveDue = 0;
+      const origTerms = Array.isArray(item.terms) ? item.terms : [];
+      if (Array.isArray(item.termBalances)) {
+        item.termBalances = item.termBalances.map(tb => {
+          const orig = origTerms.find(t => Number(t.termNumber) === Number(tb.termNumber)) || {};
+          const dt = defCfg ? (defCfg.terms || []).find(x => Number(x.termNumber) === Number(tb.termNumber)) : null;
+          const timingTerm = {
+            ...orig,
+            dueDateMode: orig.dueDateMode || dt?.dueDateMode || 'offset',
+            referenceSemester: orig.referenceSemester || dt?.referenceSemester || 1,
+            dueOffsetDays: (orig.dueOffsetDays !== undefined && orig.dueOffsetDays !== 0)
+              ? Number(orig.dueOffsetDays)
+              : (Number(dt?.dueOffsetDays) || 0),
+            fixedDueDate: orig.fixedDueDate || dt?.fixedDueDate || null
+          };
+
+          const dueDateVal = (isService && !serviceTerms)
+            ? null
+            : resolveTermDueDateForStudent(timingTerm, isService, item.studentYear, matchedStructure);
+
+          let isTermActive = false;
+          if (dueDateVal) {
+            const d = new Date(dueDateVal);
+            d.setHours(0, 0, 0, 0);
+            isTermActive = today >= d;
+          }
+
+          if (isTermActive) {
+            itemActiveDue += Number(tb.balance || 0);
+          }
+          return { ...tb, isActiveTerm: isTermActive };
+        });
+      }
+      item.activeDue = Math.max(0, Math.min(Number(item.dueAmount || 0), itemActiveDue));
+    });
 
     const isLateFeeRow = (r) => {
       const name = String(r.feeHeadName || '');
