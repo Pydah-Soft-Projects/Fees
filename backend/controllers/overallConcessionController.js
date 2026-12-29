@@ -2011,7 +2011,7 @@ const updateConcessionRequestEntries = async (req, res) => {
     try {
         const request = await OverallConcessionRequest.findById(req.params.id);
         if (!request) return res.status(404).json({ message: 'Request not found' });
-        if (request.status !== 'PENDING') {
+        if (request.status !== 'PENDING' && request.status !== 'APPROVED') {
             return res.status(400).json({ message: `Request is already ${request.status}` });
         }
 
@@ -2103,6 +2103,29 @@ const updateConcessionRequestEntries = async (req, res) => {
             }
             await request.save();
 
+            if (request.status === 'APPROVED') {
+                for (const st of updatedStudents) {
+                    const syncRes = await _saveStudentConcessions({
+                        admissionNumber: st.admissionNumber,
+                        pinNo: st.pinNo,
+                        studentName: st.studentName,
+                        college: st.college,
+                        course: st.course,
+                        branch: st.branch,
+                        batch: st.batch,
+                        category: st.category,
+                        concessions: st.concessions,
+                        feeHeads,
+                        codeMap,
+                        user: req.user,
+                        merge: true
+                    });
+                    if (!syncRes.ok) {
+                        return res.status(400).json({ message: `${st.admissionNumber}: ${syncRes.message}`, warnings: syncRes.warnings });
+                    }
+                }
+            }
+
             const enrichedObj = request.toObject();
             enrichedObj.students = enrichedObj.students.map(st => ({
                 ...st,
@@ -2160,6 +2183,45 @@ const updateConcessionRequestEntries = async (req, res) => {
         });
         if (!validation.ok) {
             return res.status(400).json({ message: validation.message, warnings: validation.warnings });
+        }
+
+        if (request.status === 'APPROVED') {
+            const syncRes = await _saveStudentConcessions({
+                admissionNumber: request.admissionNumber,
+                pinNo: request.pinNo,
+                studentName: request.studentName,
+                college: student?.college || request.college,
+                course: student?.course || request.course,
+                branch: student?.branch || request.branch,
+                batch: student?.batch || request.batch,
+                category: student?.stud_type || request.category || 'Regular',
+                concessions: normalizedEntries,
+                feeHeads,
+                codeMap,
+                user: req.user,
+                merge: false
+            });
+            if (!syncRes.ok) {
+                return res.status(400).json({ message: syncRes.message, warnings: syncRes.warnings });
+            }
+            const refreshed = await OverallConcessionRequest.findById(request._id);
+            if (refreshed && req.body.remarks !== undefined) {
+                refreshed.remarks = String(req.body.remarks ?? '').trim();
+                await refreshed.save();
+            }
+            const finalReq = refreshed || request;
+            const enriched = {
+                ...finalReq.toObject(),
+                studentQuota: student?.stud_type || '',
+                concessions: (finalReq.concessions || []).map(c => {
+                    const fh = feeHeads.find(f => f._id.toString() === String(c.feeHeadId));
+                    return {
+                        ...(c.toObject ? c.toObject() : c),
+                        feeHeadName: fh ? fh.name : (c.feeHeadCode || 'Unknown')
+                    };
+                })
+            };
+            return res.json({ message: 'Approved concession updated and transactions synced.', request: enriched });
         }
 
         request.concessions = normalizedEntries;

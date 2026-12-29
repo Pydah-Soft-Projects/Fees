@@ -4609,7 +4609,7 @@ const OverallConcession = () => {
                                                         Actual Fee Structure
                                                     </button>
                                                 </div>
-                                                {req.status === 'PENDING' && modalTab === 'request' && !isEditingRequest && canRequestsWrite && (
+                                                {(req.status === 'PENDING' || req.status === 'APPROVED') && modalTab === 'request' && !isEditingRequest && canRequestsWrite && (
                                                     <button type="button" onClick={startEditingRequest}
                                                         className="mb-1 px-3 py-1.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 rounded-lg hover:bg-blue-100 transition flex items-center gap-1">
                                                         <Pencil size={12} /> Edit Entries
