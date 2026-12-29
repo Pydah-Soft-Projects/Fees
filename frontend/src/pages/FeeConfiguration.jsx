@@ -585,10 +585,14 @@ const FeeConfiguration = () => {
                 const updated = { ...c, [field]: val };
                 if (field === 'isLateFeeApplicable') {
                     if (val === true) {
-                        updated.termsCount = 3;
+                        updated.termsCount = c.termsCount > 0 ? c.termsCount : 3;
                     } else {
                         updated.termsCount = 0;
                     }
+                } else if (field === 'termsCount') {
+                    const numCount = Number(val) || 0;
+                    updated.termsCount = numCount;
+                    updated.isLateFeeApplicable = numCount > 0;
                 }
                 return updated;
             }
@@ -627,6 +631,8 @@ const FeeConfiguration = () => {
                     });
 
                     updatedTerms[amtKey] = { count, data: termData };
+                } else if (!colObj?.isLateFeeApplicable || count === 0) {
+                    delete updatedTerms[amtKey];
                 }
             }
         });
@@ -1291,8 +1297,21 @@ const FeeConfiguration = () => {
         setIsSavingDefinition(true);
         try {
             if (editingId) {
-                // Update existing
-                await api.put(`/fee-structures/${editingId}`, structForm);
+                // Update existing (preserve/include terms from bulkTerms if divided)
+                const editKey = structForm.semester
+                    ? `${structForm.studentYear}-S${structForm.semester}`
+                    : `${structForm.studentYear}-Y`;
+                const editTermsData = structForm.isTermsDivided && bulkTerms[editKey]?.data
+                    ? bulkTerms[editKey].data.map((t, idx) => ({
+                        termNumber: idx + 1,
+                        percentage: t.p,
+                        amount: t.a
+                    }))
+                    : undefined;
+                await api.put(`/fee-structures/${editingId}`, {
+                    ...structForm,
+                    ...(editTermsData ? { terms: editTermsData } : {})
+                });
             } else {
                 // Determine Years to Process from Metadata
                 const yearsCount = getEffectiveYearsCount(structForm.college, structForm.course, structForm.branch);
@@ -1663,7 +1682,7 @@ const FeeConfiguration = () => {
                 isScholarshipApplicable: st.isScholarshipApplicable,
                 isTermsDivided: st.isTermsDivided,
                 isCategoryWise: !!st.isCategoryWise,
-                termsCount: st.terms?.length || 0,
+                termsCount: st.isTermsDivided ? (st.terms?.length || 0) : 0,
                 lateFeeAmount: st.terms ? (st.terms.find(t => Number(t.lateFeeAmount) > 0)?.lateFeeAmount || 0) : 0
             };
         } else {
@@ -4220,7 +4239,7 @@ const FeeConfiguration = () => {
                                             name: fhName,
                                             code: fhCode,
                                             isTermsDivided: true,
-                                            termsCount: st.terms?.length || 0,
+                                            termsCount: st.isTermsDivided ? (st.terms?.length || 0) : 0,
                                             lateFeeAmount: st.terms ? (st.terms.find(t => Number(t.lateFeeAmount) > 0)?.lateFeeAmount || 0) : 0
                                         };
                                     }
