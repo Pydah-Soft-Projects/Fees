@@ -1834,6 +1834,10 @@ const OverallConcession = () => {
             setRequests(list => list.map(r => (r._id === updated._id
                 ? { ...r, ...updated, studentQuota: updated.studentQuota || r.studentQuota }
                 : r)));
+            if (selectedStudent?.admission_number) {
+                fetchStudentRequests(selectedStudent.admission_number);
+                fetchStudents();
+            }
             setIsEditingRequest(false);
             setEditRows([]);
             setSuccessMessage('Request updated successfully.');
@@ -2388,6 +2392,9 @@ const OverallConcession = () => {
             });
             if (res.data?.remarksOnly) {
                 setSuccessMessage('Remarks updated directly on approved concession!');
+            } else if (res.data?.approvedUpdated) {
+                setSuccessMessage('Approved concession updated and transactions synced!');
+                fetchStudents();
             } else {
                 setSuccessMessage('Request submitted for approval successfully!');
                 // update pending badge set only if an actual approval request was created
@@ -2954,12 +2961,28 @@ const OverallConcession = () => {
                                                                             {req.createdAt ? ` on ${new Date(req.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}` : ''}
                                                                         </span>
                                                                     </div>
-                                                                    {(req.approvedByName || req.approvedBy) && (req.status === 'APPROVED' || req.status === 'REJECTED') && (
-                                                                        <span className="text-[11px] text-slate-500">
-                                                                            {req.status === 'APPROVED' ? 'Approved' : 'Rejected'} by <b className="text-slate-700">{req.approvedByName || req.approvedBy}</b>
-                                                                            {req.concessionGivenBy ? ` (Given by: ${req.concessionGivenBy})` : ''}
-                                                                        </span>
-                                                                    )}
+                                                                    <div className="flex items-center gap-3 flex-wrap">
+                                                                        {(req.approvedByName || req.approvedBy) && (req.status === 'APPROVED' || req.status === 'REJECTED') && (
+                                                                            <span className="text-[11px] text-slate-500">
+                                                                                {req.status === 'APPROVED' ? 'Approved' : 'Rejected'} by <b className="text-slate-700">{req.approvedByName || req.approvedBy}</b>
+                                                                                {req.concessionGivenBy ? ` (Given by: ${req.concessionGivenBy})` : ''}
+                                                                            </span>
+                                                                        )}
+                                                                        {((req.status === 'PENDING' && canRequestsWrite) || (req.status === 'APPROVED' && canEditApprovedRequest)) && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    openRequestModal(req, 'view');
+                                                                                    setEditRows(buildEditRowsFromRequest(req));
+                                                                                    setEditNewHeadId('');
+                                                                                    setIsEditingRequest(true);
+                                                                                }}
+                                                                                className="px-2.5 py-1 text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition inline-flex items-center gap-1"
+                                                                            >
+                                                                                <Pencil size={11} /> Edit
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
                                                                 </div>
                                                                 {req.remarks && (
                                                                     <div className="px-4 py-1.5 text-[11px] text-slate-600 bg-white border-b border-slate-100">
@@ -3944,6 +3967,9 @@ const OverallConcession = () => {
                                 </div>
                             )}
 
+                        </div>
+                    )}
+
                             {/* Request detail modal */}
                             {selectedRequest && selectedRequest.requestType === 'BULK' && (() => {
                                 const req = selectedRequest;
@@ -4630,7 +4656,7 @@ const OverallConcession = () => {
                                                 {modalTab === 'request' && isEditingRequest && (
                                                     <>
                                                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-                                                            Editing Request Entries · leave a cell blank to drop that year
+                                                            {req.status === 'APPROVED' ? 'Editing Approved Concession Amounts' : 'Editing Request Entries · leave a cell blank to drop that year'}
                                                         </p>
                                                         <div className="overflow-x-auto border border-blue-200 rounded-xl">
                                                             <table className="w-full text-xs border-collapse">
@@ -4641,7 +4667,7 @@ const OverallConcession = () => {
                                                                         {editYears.map(yr => (
                                                                             <th key={yr} className="px-3 py-2 text-right">{getYrSfx(yr)} Yr (₹)</th>
                                                                         ))}
-                                                                        <th className="px-3 py-2 text-center w-10"></th>
+                                                                        {req.status !== 'APPROVED' && <th className="px-3 py-2 text-center w-10"></th>}
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody className="divide-y divide-slate-100">
@@ -4657,7 +4683,7 @@ const OverallConcession = () => {
                                                                         return (
                                                                             <tr key={row.key} className="bg-white">
                                                                                 <td className="px-3 py-2">
-                                                                                    <select value={row.feeHeadId}
+                                                                                    <select value={row.feeHeadId} disabled={req.status === 'APPROVED'}
                                                                                         onChange={e => updateEditRow(row.key, { feeHeadId: normalizeFeeHeadId(e.target.value) })}
                                                                                         className="w-44 border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white">
                                                                                         {!fh && <option value={row.feeHeadId}>Unknown ({row.feeHeadId})</option>}
@@ -4671,7 +4697,7 @@ const OverallConcession = () => {
                                                                                     </select>
                                                                                 </td>
                                                                                 <td className="px-3 py-2 text-center">
-                                                                                    <select value={row.concessionType}
+                                                                                    <select value={row.concessionType} disabled={req.status === 'APPROVED'}
                                                                                         onChange={e => updateEditRow(row.key, { concessionType: e.target.value })}
                                                                                         className="border border-slate-300 rounded-lg px-2 py-1.5 text-[10px] font-bold bg-white">
                                                                                         <option value="CONCESSION">CONCESSION</option>
@@ -4700,6 +4726,7 @@ const OverallConcession = () => {
                                                                                         </td>
                                                                                     );
                                                                                 })}
+                                                                                {req.status !== 'APPROVED' && (
                                                                                 <td className="px-3 py-2 text-center">
                                                                                     <button type="button" onClick={() => removeEditRow(row.key)}
                                                                                         title="Remove fee component"
@@ -4707,6 +4734,7 @@ const OverallConcession = () => {
                                                                                         <Trash2 size={13} />
                                                                                     </button>
                                                                                 </td>
+                                                                                )}
                                                                             </tr>
                                                                         );
                                                                     })}
@@ -4714,6 +4742,7 @@ const OverallConcession = () => {
                                                             </table>
                                                         </div>
 
+                                                        {req.status !== 'APPROVED' && (
                                                         <div className="mt-3 flex flex-wrap items-center gap-2">
                                                             <select value={editNewHeadId} onChange={e => setEditNewHeadId(e.target.value)}
                                                                 className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white">
@@ -4737,6 +4766,7 @@ const OverallConcession = () => {
                                                                 <Plus size={12} /> Add Year
                                                             </button>
                                                         </div>
+                                                        )}
                                                     </>
                                                 )}
 
@@ -5067,8 +5097,6 @@ const OverallConcession = () => {
                                     </div>
                                 </div>
                             )}
-                        </div>
-                    )}
 
                     {/* ══════════════════════════════════════════════════
                         REPORTS TAB

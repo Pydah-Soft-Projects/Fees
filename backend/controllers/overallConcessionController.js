@@ -1418,12 +1418,68 @@ const submitConcessionRequest = async (req, res) => {
                 });
             }
 
-            // Prevent modifying amounts or types of already-approved entries
+            // Check if any already-approved entry was modified
+            let hasModifiedApproved = false;
             for (const [key, inc] of incomingMap.entries()) {
                 const app = approvedMap.get(key);
                 if (app && (app.amount !== inc.amount || app.concessionType !== inc.concessionType)) {
-                    return res.status(400).json({
-                        message: 'Approved concession amount cannot be edited. Only new fee components or years can be requested.'
+                    hasModifiedApproved = true;
+                    break;
+                }
+            }
+
+            if (hasModifiedApproved) {
+                const role = String(req.user?.role || '').trim().toLowerCase();
+                const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+                const isApproverOrSuperadmin =
+                    role === 'superadmin' ||
+                    role === 'admin' ||
+                    perms.includes('overall_concession_requests_write') ||
+                    perms.includes('overall_concession_requests');
+
+                if (!isApproverOrSuperadmin) {
+                    return res.status(403).json({
+                        message: 'Only Superadmin or Concession Approvers can edit an approved concession.'
+                    });
+                }
+
+                const approvedOnlyUpdates = normalizedEntries.filter(c => {
+                    const key = `${c.feeHeadId}_${c.studentYear}_${c.semester ?? 'null'}`;
+                    return approvedMap.has(key);
+                });
+                const newUnapprovedEntries = normalizedEntries.filter(c => {
+                    const key = `${c.feeHeadId}_${c.studentYear}_${c.semester ?? 'null'}`;
+                    return !approvedMap.has(key);
+                });
+
+                const syncRes = await _saveStudentConcessions({
+                    admissionNumber,
+                    pinNo: snapPin,
+                    studentName: snapName,
+                    college: snapCollege,
+                    course: snapCourse,
+                    branch: snapBranch,
+                    batch: snapBatch,
+                    category: studentQuota,
+                    concessions: approvedOnlyUpdates,
+                    feeHeads,
+                    codeMap,
+                    user: req.user,
+                    merge: true
+                });
+                if (!syncRes.ok) {
+                    return res.status(400).json({ message: syncRes.message, warnings: syncRes.warnings });
+                }
+
+                if (newUnapprovedEntries.length === 0) {
+                    const refreshedApproved = await OverallConcessionRequest.findOne({
+                        admissionNumber,
+                        status: 'APPROVED'
+                    }).sort({ updatedAt: -1, createdAt: -1 });
+                    return res.status(200).json({
+                        message: 'Approved concession updated and transactions synced.',
+                        request: refreshedApproved || approvedRequest,
+                        approvedUpdated: true
                     });
                 }
             }
