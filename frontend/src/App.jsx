@@ -26,6 +26,7 @@ const Proceedings = lazy(() => import('./pages/Proceedings'));
 const ProceedingsAnalytics = lazy(() => import('./pages/ProceedingsAnalytics'));
 import Reports from './pages/Reports';
 import DueReports from './pages/DueReports';
+import StudentFeeStatement from './pages/StudentFeeStatement';
 import VerifyReceipt from './pages/VerifyReceipt';
 import TransactionDateModification from './pages/TransactionDateModification';
 import useSessionGuard from './lib/useSessionGuard';
@@ -164,6 +165,7 @@ function App() {
           <Route path="/fee-collection" element={<ProtectedRoute><FeeCollection /></ProtectedRoute>} />
           <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
           <Route path="/due-reports" element={<ProtectedRoute><DueReports /></ProtectedRoute>} />
+          <Route path="/fee-statement" element={<ProtectedRoute><StudentFeeStatement /></ProtectedRoute>} />
           <Route path="/user-management" element={<ProtectedRoute><UserManagement /></ProtectedRoute>} />
           <Route path="/transport-config" element={<ProtectedRoute><TransportConfiguration /></ProtectedRoute>} />
           <Route path="/hostel-config" element={<ProtectedRoute><HostelConfiguration /></ProtectedRoute>} />

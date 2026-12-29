@@ -130,11 +130,16 @@ const Sidebar = ({
   const isFeeConfigActive = location.pathname === '/fee-config' || currentTab === 'fee-config';
   const isProceedingsActive = location.pathname === '/proceedings' || location.pathname === '/proceedings-analytics' || currentTab === 'proceedings';
   const isReminderConfigActive = location.pathname === '/reminders' || currentTab === 'reminders';
+  const isReportsActive =
+    location.pathname === '/reports' ||
+    location.pathname === '/due-reports' ||
+    location.pathname === '/fee-statement';
 
   const [settingsExpanded, setSettingsExpanded] = useState(isSettingsActive);
   const [feeConfigExpanded, setFeeConfigExpanded] = useState(isFeeConfigActive);
   const [proceedingsExpanded, setProceedingsExpanded] = useState(isProceedingsActive);
   const [reminderConfigExpanded, setReminderConfigExpanded] = useState(isReminderConfigActive);
+  const [reportsExpanded, setReportsExpanded] = useState(isReportsActive);
 
   // Auto-expand groups when active
   useEffect(() => {
@@ -152,6 +157,10 @@ const Sidebar = ({
   useEffect(() => {
     if (isReminderConfigActive) setReminderConfigExpanded(true);
   }, [isReminderConfigActive]);
+
+  useEffect(() => {
+    if (isReportsActive) setReportsExpanded(true);
+  }, [isReportsActive]);
 
   // Permissions checks
   const canViewProceedings = isSuperadmin
@@ -277,8 +286,28 @@ const Sidebar = ({
     {
       category: 'REPORTS',
       items: [
-        { id: 'reports', name: 'Reports & Analytics', path: '/reports', icon: ChartNoAxesColumn, iconClass: 'icon-reports' },
-        { id: 'due_reports', name: 'Due Reports', path: '/due-reports', icon: TriangleAlert, iconClass: 'icon-duereports' }
+        {
+          id: 'reports_group',
+          name: 'Reports',
+          path: '/reports',
+          icon: ChartNoAxesColumn,
+          iconClass: 'icon-reports',
+          isExpandable: true,
+          isExpanded: reportsExpanded,
+          setExpanded: setReportsExpanded,
+          isActive: isReportsActive,
+          subItems: [
+            { name: 'Collection Report', to: '/reports', permId: 'reports' },
+            { name: 'Due Reports', to: '/due-reports', permId: 'due_reports' },
+            { name: 'Student Fee Statement', to: '/fee-statement', permId: 'fee_statement' }
+          ]
+            .filter(sub => isSuperadmin || permissions.includes(sub.to) || permissions.includes(sub.permId))
+            .map(sub => ({
+              name: sub.name,
+              to: sub.to,
+              isActive: location.pathname === sub.to
+            }))
+        }
       ]
     },
     {
@@ -351,6 +380,7 @@ const Sidebar = ({
     if (isSuperadmin) return true;
     if (item.path === '/user-profile' || item.id === 'user_profile') return true;
     if (item.path === '/dashboard' || item.id === 'dashboard') return true;
+    if (item.id === 'reports_group') return (item.subItems || []).length > 0;
     if (item.path === '/proceedings' || item.id === 'proceedings') return canViewProceedings;
     if (item.path === '/overall-concessions' || item.id === 'overall_concessions') return canViewOverallConcessions;
     if (item.path === '/fee-config' || item.id === 'fee_config') return canViewFeeConfig;
