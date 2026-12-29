@@ -189,6 +189,9 @@ const OverallConcession = () => {
     const canRequestsWrite = isAdminRole || hasLegacyFull
         || permissions.includes('overall_concession_requests_write')
         || permissions.includes('overall_concession_requests'); // legacy = write
+    const canEditApprovedRequest = isAdminRole
+        || permissions.includes('overall_concession_requests_write')
+        || permissions.includes('overall_concession_requests');
     const canRequestsRead = canRequestsWrite
         || permissions.includes('overall_concession_requests_read');
     const canRequests = canRequestsRead;
@@ -4609,7 +4612,7 @@ const OverallConcession = () => {
                                                         Actual Fee Structure
                                                     </button>
                                                 </div>
-                                                {(req.status === 'PENDING' || req.status === 'APPROVED') && modalTab === 'request' && !isEditingRequest && canRequestsWrite && (
+                                                {((req.status === 'PENDING' && canRequestsWrite) || (req.status === 'APPROVED' && canEditApprovedRequest)) && modalTab === 'request' && !isEditingRequest && (
                                                     <button type="button" onClick={startEditingRequest}
                                                         className="mb-1 px-3 py-1.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 rounded-lg hover:bg-blue-100 transition flex items-center gap-1">
                                                         <Pencil size={12} /> Edit Entries

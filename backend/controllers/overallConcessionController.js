@@ -2014,6 +2014,20 @@ const updateConcessionRequestEntries = async (req, res) => {
         if (request.status !== 'PENDING' && request.status !== 'APPROVED') {
             return res.status(400).json({ message: `Request is already ${request.status}` });
         }
+        if (request.status === 'APPROVED') {
+            const role = String(req.user?.role || '').trim().toLowerCase();
+            const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+            const isApproverOrSuperadmin =
+                role === 'superadmin' ||
+                role === 'admin' ||
+                perms.includes('overall_concession_requests_write') ||
+                perms.includes('overall_concession_requests');
+            if (!isApproverOrSuperadmin) {
+                return res.status(403).json({
+                    message: 'Only Superadmin or Concession Approvers can edit an approved request.'
+                });
+            }
+        }
 
         const feeHeads = await FeeHead.find({}).lean();
         const { codeMap } = buildFeeHeadMaps(feeHeads);
