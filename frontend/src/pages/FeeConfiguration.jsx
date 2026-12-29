@@ -584,15 +584,11 @@ const FeeConfiguration = () => {
             if (c.id === colId) {
                 const updated = { ...c, [field]: val };
                 if (field === 'isLateFeeApplicable') {
-                    if (val === true) {
-                        updated.termsCount = c.termsCount > 0 ? c.termsCount : 3;
-                    } else {
-                        updated.termsCount = 0;
+                    if (val === true && (!c.termsCount || c.termsCount === 0)) {
+                        updated.termsCount = 3;
                     }
                 } else if (field === 'termsCount') {
-                    const numCount = Number(val) || 0;
-                    updated.termsCount = numCount;
-                    updated.isLateFeeApplicable = numCount > 0;
+                    updated.termsCount = Number(val) || 0;
                 }
                 return updated;
             }
@@ -607,7 +603,7 @@ const FeeConfiguration = () => {
         Object.keys(currentConfig.amounts).forEach(amtKey => {
             if (amtKey.endsWith(`_${colId}`)) {
                 const numAmount = Number(currentConfig.amounts[amtKey]) || 0;
-                if (colObj?.isLateFeeApplicable && count > 0 && numAmount > 0) {
+                if (count > 0 && numAmount > 0) {
                     let defaultPcts = [];
                     if (count === 1) defaultPcts = [100];
                     else if (count === 2) defaultPcts = [50, 50];
@@ -631,7 +627,7 @@ const FeeConfiguration = () => {
                     });
 
                     updatedTerms[amtKey] = { count, data: termData };
-                } else if (!colObj?.isLateFeeApplicable || count === 0) {
+                } else if (count === 0) {
                     delete updatedTerms[amtKey];
                 }
             }
@@ -657,7 +653,7 @@ const FeeConfiguration = () => {
         const colObj = currentConfig.columns.find(c => c.id === colId);
         const count = colObj?.termsCount || (colObj?.isLateFeeApplicable ? 3 : 0);
 
-        if (colObj?.isLateFeeApplicable && count > 0 && numAmount > 0) {
+        if (count > 0 && numAmount > 0) {
             let defaultPcts = [];
             if (count === 1) defaultPcts = [100];
             else if (count === 2) defaultPcts = [50, 50];
@@ -885,6 +881,7 @@ const FeeConfiguration = () => {
                                 }
                             });
                             if (hasPositiveCatAmt) {
+                                const hasTerms = (col.termsCount || 0) > 1 || !!col.isLateFeeApplicable;
                                 const tCount = col.termsCount > 0 ? col.termsCount : 1;
                                 let defaultPcts = [100];
                                 if (tCount === 2) defaultPcts = [50, 50];
@@ -894,11 +891,13 @@ const FeeConfiguration = () => {
                                     defaultPcts = Array(tCount).fill(eq);
                                     defaultPcts[tCount - 1] += (100 - eq * tCount);
                                 }
-                                const termsData = col.isLateFeeApplicable ? defaultPcts.map((p, idx) => {
+                                const termsData = hasTerms ? defaultPcts.map((p, idx) => {
                                     const tNum = idx + 1;
-                                    const lateAmt = (col.termLateFees && col.termLateFees[tNum] !== undefined)
-                                        ? Number(col.termLateFees[tNum])
-                                        : (Number(col.lateFeeAmount) || 0);
+                                    const lateAmt = col.isLateFeeApplicable
+                                        ? ((col.termLateFees && col.termLateFees[tNum] !== undefined)
+                                            ? Number(col.termLateFees[tNum])
+                                            : (Number(col.lateFeeAmount) || 0))
+                                        : 0;
                                     return { termNumber: tNum, percentage: p, amount: 0, lateFeeAmount: lateAmt };
                                 }) : [];
 
@@ -915,9 +914,9 @@ const FeeConfiguration = () => {
                                     isCategoryWise: true,
                                     categoryAmounts: catAmountsPayload,
                                     isScholarshipApplicable: config.scholarships?.[`${row.rowKey}_${col.id}`] || false,
-                                    isTermsDivided: col.isLateFeeApplicable || false,
+                                    isTermsDivided: hasTerms,
                                     lateFeeHead: col.isLateFeeApplicable ? defaultLateHead : null,
-                                    terms: col.isLateFeeApplicable ? termsData : [],
+                                    terms: hasTerms ? termsData : [],
                                     isGroupWiseLateFee: col.isLateFeeApplicable ? !!quotaGroupWise[quotaName] : false
                                 }));
                             }
@@ -926,13 +925,16 @@ const FeeConfiguration = () => {
                             if (rawAmt !== undefined && rawAmt !== '' && !isNaN(Number(rawAmt)) && Number(rawAmt) > 0) {
                                 const amt = Number(rawAmt);
                                 const termObj = config.terms[amtKey];
+                                const hasTerms = (col.termsCount || 0) > 1 || !!col.isLateFeeApplicable;
                                 const tCount = col.termsCount > 0 ? col.termsCount : 1;
-                                const termsData = col.isLateFeeApplicable ? (
+                                const termsData = hasTerms ? (
                                     (tCount > 1 && termObj) ? termObj.data.map((t, idx) => {
                                         const tNum = idx + 1;
-                                        const lateAmt = (col.termLateFees && col.termLateFees[tNum] !== undefined)
-                                            ? Number(col.termLateFees[tNum])
-                                            : (Number(col.lateFeeAmount) || 0);
+                                        const lateAmt = col.isLateFeeApplicable
+                                            ? ((col.termLateFees && col.termLateFees[tNum] !== undefined)
+                                                ? Number(col.termLateFees[tNum])
+                                                : (Number(col.lateFeeAmount) || 0))
+                                            : 0;
                                         return {
                                             termNumber: tNum,
                                             percentage: t.p,
@@ -943,9 +945,11 @@ const FeeConfiguration = () => {
                                         termNumber: 1,
                                         percentage: 100,
                                         amount: amt,
-                                        lateFeeAmount: (col.termLateFees && col.termLateFees[1] !== undefined)
-                                            ? Number(col.termLateFees[1])
-                                            : (Number(col.lateFeeAmount) || 0)
+                                        lateFeeAmount: col.isLateFeeApplicable
+                                            ? ((col.termLateFees && col.termLateFees[1] !== undefined)
+                                                ? Number(col.termLateFees[1])
+                                                : (Number(col.lateFeeAmount) || 0))
+                                            : 0
                                     }]
                                 ) : [];
 
@@ -961,9 +965,9 @@ const FeeConfiguration = () => {
                                     amount: amt,
                                     isCategoryWise: false,
                                     isScholarshipApplicable: config.scholarships?.[`${row.rowKey}_${col.id}`] || false,
-                                    isTermsDivided: col.isLateFeeApplicable || false,
+                                    isTermsDivided: hasTerms,
                                     lateFeeHead: col.isLateFeeApplicable ? defaultLateHead : null,
-                                    terms: col.isLateFeeApplicable ? termsData : [],
+                                    terms: hasTerms ? termsData : [],
                                     isGroupWiseLateFee: col.isLateFeeApplicable ? !!quotaGroupWise[quotaName] : false
                                 }));
                             }
@@ -1489,10 +1493,11 @@ const FeeConfiguration = () => {
                         });
                     }
 
+                    const hasLateFee = (fh.lateFeeAmount || 0) > 0 || Object.values(termLateFees).some(v => Number(v) > 0);
                     return {
                         id: `col_${fh._id}`,
                         feeHeadId: fh._id,
-                        isLateFeeApplicable: fh.isTermsDivided || false,
+                        isLateFeeApplicable: hasLateFee,
                         isScholarshipApplicable: fh.isScholarshipApplicable || false,
                         isCategoryWise: fh.isCategoryWise || false,
                         termsCount: fh.termsCount || 0,
