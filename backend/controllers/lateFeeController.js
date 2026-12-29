@@ -105,7 +105,7 @@ const buildStudentTermAllocation = async (studentId, struct, cutoffDate = null) 
     studentId,
     feeHead: feeHeadId,
     studentYear: yearQuery,
-    status: 'active'
+    status: { $nin: ['cancelled', 'transferred'] }
   };
   // Match semester loosely — null demand vs "1" txns still apply to this year head
   if (struct.semester !== null && struct.semester !== undefined && struct.semester !== '') {
@@ -700,7 +700,7 @@ const processLateFees = async (req, res) => {
                 feeHead: demandHead._id,
                 studentYear: firstStruct.studentYear,
                 semester: firstStruct.semester,
-                status: 'active'
+                status: { $nin: ['cancelled', 'transferred'] }
               });
               const lateFeePaid = lateFeePaidTxns.reduce((sum, t) => sum + t.amount, 0);
 
@@ -735,7 +735,7 @@ const processLateFees = async (req, res) => {
                 feeHead: demandHead._id,
                 studentYear: firstStruct.studentYear,
                 semester: firstStruct.semester,
-                status: 'active'
+                status: { $nin: ['cancelled', 'transferred'] }
               });
               const lateFeePaid = lateFeePaidTxns.reduce((sum, t) => sum + t.amount, 0);
 
@@ -753,7 +753,7 @@ const processLateFees = async (req, res) => {
                 feeHead: demandHead._id,
                 studentYear: firstStruct.studentYear,
                 semester: firstStruct.semester,
-                status: 'active'
+                status: { $nin: ['cancelled', 'transferred'] }
               });
               const lateFeePaid = lateFeePaidTxns.reduce((sum, t) => sum + t.amount, 0);
 
@@ -906,7 +906,7 @@ const buildServiceTermAllocation = async ({
     studentId,
     feeHead: feeHeadId,
     studentYear: String(studentYear),
-    status: 'active'
+    status: { $nin: ['cancelled', 'transferred'] }
   };
   const txns = await Transaction.find(txnFilter).lean();
   return allocateServiceTermsFromTxns({ txns, defaultTerms, demandTotal });
@@ -1056,7 +1056,7 @@ const processServiceLateFees = async (req, res) => {
         studentId: { $in: studentIds },
         feeHead: { $in: [applicableHeadId, demandHeadId] },
         studentYear: { $in: studentYears },
-        status: 'active'
+        status: { $nin: ['cancelled', 'transferred'] }
       }).lean();
 
       const applicableTxnMap = new Map(); // studentId|year -> txns
