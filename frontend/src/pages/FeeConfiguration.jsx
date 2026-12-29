@@ -3106,7 +3106,7 @@ const FeeConfiguration = () => {
                                                                                                                                 <span>Scholarship</span>
                                                                                                                             </label>
                                                                                                                         )}
-                                                                                                                        {!col.isCategoryWise && col.isLateFeeApplicable && col.termsCount > 1 && nVal > 0 && termObj && termObj.data && termObj.data.length > 0 && (
+                                                                                                                        {!col.isCategoryWise && col.termsCount > 1 && nVal > 0 && termObj && termObj.data && termObj.data.length > 0 && (
                                                                                                                             <div className="flex flex-wrap items-center justify-center gap-1 mt-1">
                                                                                                                                 {termObj.data.map((t, tidx) => (
                                                                                                                                     <div key={tidx} className="bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded flex items-center gap-1 text-[10px] whitespace-nowrap">
