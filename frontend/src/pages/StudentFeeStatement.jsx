@@ -16,12 +16,14 @@ const StudentFeeStatement = () => {
   const [metadata, setMetadata] = useState({});
   const [colleges, setColleges] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [quotas, setQuotas] = useState([]);
   const [courseYears, setCourseYears] = useState({});
 
   const [college, setCollege] = useState('');
   const [course, setCourse] = useState('');
   const [branch, setBranch] = useState('');
   const [batch, setBatch] = useState('');
+  const [quota, setQuota] = useState('');
   const [year, setYear] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -38,10 +40,16 @@ const StudentFeeStatement = () => {
         if (!active) return;
         const meta = res.data?.hierarchy || res.data || {};
         const batchList = Array.isArray(res.data?.batches) ? res.data.batches : [];
+        const quotaList = Array.isArray(res.data?.quotas)
+          ? res.data.quotas
+          : Array.isArray(res.data?.categories)
+            ? res.data.categories
+            : [];
         const collegeList = Object.keys(meta);
         setMetadata(meta);
         setColleges(collegeList);
         setBatches(batchList);
+        setQuotas(quotaList);
         setCourseYears(res.data?.courseYears || {});
         if (collegeList.length === 1) {
           setCollege(collegeList[0]);
@@ -102,6 +110,7 @@ const StudentFeeStatement = () => {
         courseId: courseNode?.course_id || undefined,
         branch: branch || undefined,
         batch: batch || undefined,
+        ...(quota ? { quota } : {}),
         year: year !== 'ALL' ? year : '',
         search: searchTerm.trim() || undefined,
         reportType: 'batch',
@@ -222,6 +231,7 @@ const StudentFeeStatement = () => {
       'Student Name',
       'Course / Branch',
       'Batch',
+      'Quota',
       'Year',
       'Fee Head',
       'Original Fee',
@@ -236,6 +246,7 @@ const StudentFeeStatement = () => {
       `Course: ${course || 'All'}`,
       `Branch: ${branch || 'All'}`,
       `Batch: ${batch || 'All'}`,
+      `Quota: ${quota || 'All'}`,
       `Year: ${year === 'ALL' ? 'All Years' : `Year ${year}`}`,
     ].join('   |   ');
 
@@ -259,6 +270,7 @@ const StudentFeeStatement = () => {
       const totalStudentHeadRows = years.reduce((sum, y) => sum + y.heads.length, 0);
       const pinOrAdm = student.pin_no || student.admission_number || '';
       const courseBranch = [student.course, student.branch].filter(Boolean).join(' - ');
+      const studQuota = student.stud_type || student.student_type || student.quota || '';
 
       years.forEach((yrGroup) => {
         const yearStartRow = aoa.length;
@@ -269,6 +281,7 @@ const StudentFeeStatement = () => {
             student.student_name || '',
             courseBranch,
             student.batch || '',
+            studQuota,
             `Year ${yrGroup.year}`,
             h.feeHeadName,
             h.original,
@@ -280,14 +293,14 @@ const StudentFeeStatement = () => {
         });
         if (yrGroup.heads.length > 1) {
           merges.push({
-            s: { r: yearStartRow, c: 5 },
-            e: { r: yearStartRow + yrGroup.heads.length - 1, c: 5 },
+            s: { r: yearStartRow, c: 6 },
+            e: { r: yearStartRow + yrGroup.heads.length - 1, c: 6 },
           });
         }
       });
 
       if (totalStudentHeadRows > 1) {
-        [0, 1, 2, 3, 4].forEach((c) => {
+        [0, 1, 2, 3, 4, 5].forEach((c) => {
           merges.push({
             s: { r: studentStartRow, c },
             e: { r: studentStartRow + totalStudentHeadRows - 1, c },
@@ -305,13 +318,14 @@ const StudentFeeStatement = () => {
         '',
         '',
         '',
+        '',
         studentTotal.original,
         studentTotal.concession,
         studentTotal.toBeCollected,
         studentTotal.paid,
         studentTotal.balance,
       ]);
-      merges.push({ s: { r: subRowIdx, c: 0 }, e: { r: subRowIdx, c: 6 } });
+      merges.push({ s: { r: subRowIdx, c: 0 }, e: { r: subRowIdx, c: 7 } });
 
       if (sIdx < statementRows.length - 1) {
         spacerRowIndices.add(aoa.length);
@@ -328,13 +342,14 @@ const StudentFeeStatement = () => {
       '',
       '',
       '',
+      '',
       grandTotal.original,
       grandTotal.concession,
       grandTotal.toBeCollected,
       grandTotal.paid,
       grandTotal.balance,
     ]);
-    merges.push({ s: { r: grandRowIdx, c: 0 }, e: { r: grandRowIdx, c: 6 } });
+    merges.push({ s: { r: grandRowIdx, c: 0 }, e: { r: grandRowIdx, c: 7 } });
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = merges;
@@ -352,6 +367,7 @@ const StudentFeeStatement = () => {
       { wch: 28 },
       { wch: 20 },
       { wch: 10 },
+      { wch: 14 },
       { wch: 10 },
       { wch: 28 },
       { wch: 15 },
@@ -390,55 +406,55 @@ const StudentFeeStatement = () => {
           ws[ref].s = {
             font: { bold: true, sz: 10, color: { rgb: '0F172A' } },
             fill: { fgColor: { rgb: 'E2E8F0' } },
-            alignment: { horizontal: c >= 7 ? 'right' : c === 0 || c === 4 || c === 5 ? 'center' : 'left', vertical: 'center' },
+            alignment: { horizontal: c >= 8 ? 'right' : c === 0 || c === 4 || c === 5 || c === 6 ? 'center' : 'left', vertical: 'center' },
             border: thinBorder,
           };
         } else if (r === grandRowIdx) {
           ws[ref].s = {
             font: { bold: true, sz: 10, color: { rgb: '0F172A' } },
             fill: { fgColor: { rgb: 'DBEAFE' } },
-            alignment: { horizontal: c >= 7 ? 'right' : 'right', vertical: 'center' },
+            alignment: { horizontal: 'right', vertical: 'center' },
             border: {
               top: { style: 'medium', color: { rgb: '1E3A8A' } },
               bottom: { style: 'medium', color: { rgb: '1E3A8A' } },
               left: thinBorder.left,
               right: thinBorder.right,
             },
-            ...(c >= 7 ? { numFmt: '₹#,##0.##' } : {}),
+            ...(c >= 8 ? { numFmt: '₹#,##0.##' } : {}),
           };
         } else if (studentTotalRowIndices.includes(r)) {
           ws[ref].s = {
             font: { bold: true, sz: 9.5, color: { rgb: '1E293B' } },
             fill: { fgColor: { rgb: 'F8FAFC' } },
-            alignment: { horizontal: c >= 7 ? 'right' : 'right', vertical: 'center' },
+            alignment: { horizontal: 'right', vertical: 'center' },
             border: thinBorder,
-            ...(c >= 7 ? { numFmt: '₹#,##0.##' } : {}),
+            ...(c >= 8 ? { numFmt: '₹#,##0.##' } : {}),
           };
         } else if (spacerRowIndices.has(r)) {
           ws[ref].s = {};
         } else if (r > headerRowIdx) {
-          const isNumeric = c >= 7;
+          const isNumeric = c >= 8;
           ws[ref].s = {
             font: {
               sz: 9.5,
-              bold: c === 2 || c === 5 || c === 11,
+              bold: c === 2 || c === 6 || c === 12,
               color: {
                 rgb:
-                  c === 5
+                  c === 6
                     ? '1D4ED8'
-                    : c === 8
+                    : c === 9
                       ? '7E22CE'
-                      : c === 10
+                      : c === 11
                         ? '047857'
-                        : c === 11 && Number(aoa[r][c]) > 0
+                        : c === 12 && Number(aoa[r][c]) > 0
                           ? 'DC2626'
                           : '0F172A',
               },
             },
             alignment: {
-              horizontal: isNumeric ? 'right' : c === 0 || c === 4 || c === 5 ? 'center' : 'left',
-              vertical: c <= 5 ? 'top' : 'center',
-              wrapText: c === 2 || c === 3 || c === 6,
+              horizontal: isNumeric ? 'right' : c === 0 || c === 4 || c === 5 || c === 6 ? 'center' : 'left',
+              vertical: c <= 6 ? 'top' : 'center',
+              wrapText: c === 2 || c === 3 || c === 7,
             },
             border: thinBorder,
             ...(isNumeric ? { numFmt: '₹#,##0.##' } : {}),
@@ -516,7 +532,7 @@ const StudentFeeStatement = () => {
           {/* Filters */}
           <form
             onSubmit={fetchStatement}
-            className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
+            className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end"
           >
             <div>
               <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">College</label>
@@ -570,6 +586,20 @@ const StudentFeeStatement = () => {
                 <option value="">All Batches</option>
                 {batches.map((b) => (
                   <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase mb-1">Quota</label>
+              <select
+                value={quota}
+                onChange={(e) => setQuota(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs bg-white outline-none focus:border-blue-500"
+              >
+                <option value="">All Quotas</option>
+                {quotas.map((q) => (
+                  <option key={q} value={q}>{q}</option>
                 ))}
               </select>
             </div>
@@ -713,7 +743,7 @@ const StudentFeeStatement = () => {
                                           {student.pin_no || student.admission_number}
                                         </div>
                                         <div className="text-[10px] text-gray-400 mt-0.5">
-                                          {[student.course, student.branch, student.batch].filter(Boolean).join(' • ')}
+                                          {[student.course, student.branch, student.batch, student.stud_type || student.student_type || student.quota].filter(Boolean).join(' • ')}
                                         </div>
                                       </td>
                                     </>
