@@ -185,10 +185,24 @@ const ReportRow = ({ row, idx, activeTab, expandedRows, toggleRow, dateRange, ro
                     </td>
                 )}
 
-                {/* Bank */}
-                <td className="py-4 px-6 text-right font-medium text-indigo-600">
-                    {Number(row.bankAmount || 0).toLocaleString('en-IN')}
-                </td>
+                {/* Bank / Mode Breakdown */}
+                {(activeTab === 'daily' || activeTab === 'cashier') ? (
+                    <>
+                        <td className="py-4 px-6 text-right font-medium text-indigo-600">
+                            {Number(row.upiBankAmount || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-6 text-right font-medium text-sky-600">
+                            {Number(row.pgCounterAmount || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-6 text-right font-medium text-teal-600">
+                            {Number(row.pgAppAmount || 0).toLocaleString('en-IN')}
+                        </td>
+                    </>
+                ) : (
+                    <td className="py-4 px-6 text-right font-medium text-indigo-600">
+                        {Number(row.bankAmount || 0).toLocaleString('en-IN')}
+                    </td>
+                )}
 
                 {/* Concession */}
                 <td className="py-4 px-6 text-right font-medium text-purple-600">
@@ -1694,9 +1708,21 @@ const Reports = () => {
             const creditSum = res.data.reduce((acc, curr) => acc + (curr.creditAmount || 0), 0);
             const cash = res.data.reduce((acc, curr) => acc + (curr.cashAmount || 0), 0);
             const bank = res.data.reduce((acc, curr) => acc + (curr.bankAmount || 0), 0);
+            const upiBank = res.data.reduce((acc, curr) => acc + (curr.upiBankAmount || 0), 0);
+            const pgCounter = res.data.reduce((acc, curr) => acc + (curr.pgCounterAmount || 0), 0);
+            const pgApp = res.data.reduce((acc, curr) => acc + (curr.pgAppAmount || 0), 0);
 
             // Use Debit Sum as the main "Total Collected" metric
-            setSummary({ totalConfirm: debitSum, count: cnt, totalCash: cash, totalBank: bank, totalCredit: creditSum });
+            setSummary({
+                totalConfirm: debitSum,
+                count: cnt,
+                totalCash: cash,
+                totalBank: bank,
+                totalUpiBank: upiBank,
+                totalPgCounter: pgCounter,
+                totalPgApp: pgApp,
+                totalCredit: creditSum
+            });
 
         } catch (error) {
             console.error(error);
@@ -2060,7 +2086,7 @@ const Reports = () => {
                     <div className="max-w-[1700px] mx-auto space-y-6">
 
                         {/* 1. Stats Cards */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className={`grid grid-cols-1 md:grid-cols-2 ${(activeTab === 'daily' || activeTab === 'cashier') ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-4'} gap-4`}>
                             <StatCard
                                 title="Net Collection"
                                 value={`${Number(summary.totalConfirm).toLocaleString('en-IN')}`}
@@ -2073,12 +2099,35 @@ const Reports = () => {
                                 color="green"
                                 icon={Wallet}
                             />
-                            <StatCard
-                                title="Bank Transfers"
-                                value={`${Number(summary.totalBank || 0).toLocaleString('en-IN')}`}
-                                color="indigo"
-                                icon={Landmark}
-                            />
+                            {(activeTab === 'daily' || activeTab === 'cashier') ? (
+                                <>
+                                    <StatCard
+                                        title="UPI / Bank"
+                                        value={`${Number(summary.totalUpiBank || 0).toLocaleString('en-IN')}`}
+                                        color="indigo"
+                                        icon={Landmark}
+                                    />
+                                    <StatCard
+                                        title="PG (On Counter)"
+                                        value={`${Number(summary.totalPgCounter || 0).toLocaleString('en-IN')}`}
+                                        color="blue"
+                                        icon={CreditCard}
+                                    />
+                                    <StatCard
+                                        title="PG (From App)"
+                                        value={`${Number(summary.totalPgApp || 0).toLocaleString('en-IN')}`}
+                                        color="green"
+                                        icon={CreditCard}
+                                    />
+                                </>
+                            ) : (
+                                <StatCard
+                                    title="Bank Transfers"
+                                    value={`${Number(summary.totalBank || 0).toLocaleString('en-IN')}`}
+                                    color="indigo"
+                                    icon={Landmark}
+                                />
+                            )}
                             {/* Added Concession Stat */}
                             <StatCard
                                 title="Concessions"
@@ -2189,20 +2238,40 @@ const Reports = () => {
                             <div className="overflow-x-auto min-h-[400px]">
                                 <table className="w-full text-left border-collapse">
                                     <thead>
-                                        <tr className="bg-gray-50/80 border-b border-gray-100 text-[11px] uppercase tracking-wider text-gray-500 font-bold">
-                                            <th className="py-4 px-6 w-1/4">
-                                                {tabs.find(t => t.id === activeTab)?.label || 'Identifier'}
-                                            </th>
-                                            <th className="py-4 px-6 text-right">Transactions</th>
-
-                                            {/* Columns for ALL tabs now, but specifically requested for Daily */}
-                                            {activeTab !== 'account' && <th className="py-4 px-6 text-right text-emerald-600">Cash</th>}
-                                            <th className="py-4 px-6 text-right text-indigo-600 text-nowrap">Bank (Online)</th>
-                                            <th className="py-4 px-6 text-right text-purple-600">Concession</th>
-                                            <th className="py-4 px-6 text-right text-black font-extrabold">Net Total</th>
-
-                                            {(activeTab === 'cashier' || activeTab === 'daily' || activeTab === 'college' || activeTab === 'account' || activeTab === 'feeHead') && <th className="py-4 px-6 text-right">Actions</th>}
-                                        </tr>
+                                        {(activeTab === 'daily' || activeTab === 'cashier') ? (
+                                            <>
+                                                <tr className="bg-gray-50/80 border-b border-gray-100 text-[11px] uppercase tracking-wider text-gray-500 font-bold">
+                                                    <th rowSpan={2} className="py-3 px-6 w-1/4 align-middle">
+                                                        {tabs.find(t => t.id === activeTab)?.label || 'Identifier'}
+                                                    </th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right align-middle">Transactions</th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right text-emerald-600 align-middle">Cash</th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right text-indigo-600 text-nowrap align-middle">UPI / Bank</th>
+                                                    <th colSpan={2} className="py-2 px-6 text-center text-sky-700 border-b border-x border-gray-200 bg-sky-50/40 text-nowrap">
+                                                        Payment Gateway
+                                                    </th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right text-purple-600 align-middle">Concession</th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right text-black font-extrabold align-middle">Net Total</th>
+                                                    <th rowSpan={2} className="py-3 px-6 text-right align-middle">Actions</th>
+                                                </tr>
+                                                <tr className="bg-gray-50/80 border-b border-gray-100 text-[10px] uppercase tracking-wider font-bold">
+                                                    <th className="py-2 px-6 text-right text-sky-600 border-l border-gray-200 bg-sky-50/20 text-nowrap">On Counter</th>
+                                                    <th className="py-2 px-6 text-right text-teal-600 border-r border-gray-200 bg-sky-50/20 text-nowrap">From App</th>
+                                                </tr>
+                                            </>
+                                        ) : (
+                                            <tr className="bg-gray-50/80 border-b border-gray-100 text-[11px] uppercase tracking-wider text-gray-500 font-bold">
+                                                <th className="py-4 px-6 w-1/4">
+                                                    {tabs.find(t => t.id === activeTab)?.label || 'Identifier'}
+                                                </th>
+                                                <th className="py-4 px-6 text-right">Transactions</th>
+                                                {activeTab !== 'account' && <th className="py-4 px-6 text-right text-emerald-600">Cash</th>}
+                                                <th className="py-4 px-6 text-right text-indigo-600 text-nowrap">Bank (Online)</th>
+                                                <th className="py-4 px-6 text-right text-purple-600">Concession</th>
+                                                <th className="py-4 px-6 text-right text-black font-extrabold">Net Total</th>
+                                                {(activeTab === 'college' || activeTab === 'account' || activeTab === 'feeHead') && <th className="py-4 px-6 text-right">Actions</th>}
+                                            </tr>
+                                        )}
                                     </thead>
                                     <tbody className="bg-white">
                                         {loading ? (
@@ -2256,9 +2325,23 @@ const Reports = () => {
                                                         {Number(summary.totalCash || 0).toLocaleString('en-IN')}
                                                     </td>
                                                 )}
-                                                <td className="py-4 px-6 text-right font-bold text-xs text-indigo-600">
-                                                    {Number(summary.totalBank || 0).toLocaleString('en-IN')}
-                                                </td>
+                                                {(activeTab === 'daily' || activeTab === 'cashier') ? (
+                                                    <>
+                                                        <td className="py-4 px-6 text-right font-bold text-xs text-indigo-600">
+                                                            {Number(summary.totalUpiBank || 0).toLocaleString('en-IN')}
+                                                        </td>
+                                                        <td className="py-4 px-6 text-right font-bold text-xs text-sky-600">
+                                                            {Number(summary.totalPgCounter || 0).toLocaleString('en-IN')}
+                                                        </td>
+                                                        <td className="py-4 px-6 text-right font-bold text-xs text-teal-600">
+                                                            {Number(summary.totalPgApp || 0).toLocaleString('en-IN')}
+                                                        </td>
+                                                    </>
+                                                ) : (
+                                                    <td className="py-4 px-6 text-right font-bold text-xs text-indigo-600">
+                                                        {Number(summary.totalBank || 0).toLocaleString('en-IN')}
+                                                    </td>
+                                                )}
                                                 <td className="py-4 px-6 text-right font-bold text-xs text-purple-700">
                                                     {Number(summary.totalCredit || 0).toLocaleString('en-IN')}
                                                 </td>
@@ -2268,6 +2351,17 @@ const Reports = () => {
 
                                                 {(activeTab === 'cashier' || activeTab === 'daily' || activeTab === 'college' || activeTab === 'account' || activeTab === 'feeHead') && <td></td>}
                                             </tr>
+                                            {(activeTab === 'daily' || activeTab === 'cashier') && (
+                                                <tr className="bg-sky-50/40 border-t border-gray-200">
+                                                    <td colSpan={4} className="py-2.5 px-6 text-right text-[11px] font-bold uppercase tracking-wide text-sky-800">
+                                                        Combined Payment Gateway Total
+                                                    </td>
+                                                    <td colSpan={2} className="py-2.5 px-6 text-center font-extrabold text-sm text-sky-700 border-x border-sky-200 bg-sky-100/50">
+                                                        ₹{Number((summary.totalPgCounter || 0) + (summary.totalPgApp || 0)).toLocaleString('en-IN')}
+                                                    </td>
+                                                    <td colSpan={3}></td>
+                                                </tr>
+                                            )}
                                         </tfoot>
                                     )}
                                 </table>

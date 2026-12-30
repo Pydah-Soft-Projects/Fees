@@ -33,6 +33,15 @@ const isBankCollectionTx = (tx) =>
 const isCashCollectionTx = (tx) =>
     !!tx && (tx.paymentMode === 'Cash' || tx.paymentMode === 'None');
 
+const isUpiBankCollectionTx = (tx) =>
+    isBankCollectionTx(tx) && tx.paymentMode !== 'Payment Gateway';
+
+const isPgCounterCollectionTx = (tx) =>
+    isBankCollectionTx(tx) && tx.paymentMode === 'Payment Gateway' && tx.collectedBy !== 'paid through student app';
+
+const isPgAppCollectionTx = (tx) =>
+    isBankCollectionTx(tx) && tx.paymentMode === 'Payment Gateway' && tx.collectedBy === 'paid through student app';
+
 /** Mongo $cond: DEBIT bank/online collection (excludes Cash, None + RTF/proceeding). */
 const mongoBankCollectionCond = {
     $and: [
@@ -41,6 +50,32 @@ const mongoBankCollectionCond = {
         { $ne: ['$paymentMode', 'None'] },
         { $ne: ['$paymentMode', 'RTF'] },
         { $eq: [{ $ifNull: ['$proceedingId', null] }, null] }
+    ]
+};
+
+/** Mongo $cond: DEBIT UPI Manual + Bank (non-Cash, non-Payment Gateway, non-RTF). */
+const mongoUpiBankCollectionCond = {
+    $and: [
+        ...mongoBankCollectionCond.$and,
+        { $ne: ['$paymentMode', 'Payment Gateway'] }
+    ]
+};
+
+/** Mongo $cond: DEBIT Payment Gateway collected on counter. */
+const mongoPgCounterCollectionCond = {
+    $and: [
+        ...mongoBankCollectionCond.$and,
+        { $eq: ['$paymentMode', 'Payment Gateway'] },
+        { $ne: ['$collectedBy', 'paid through student app'] }
+    ]
+};
+
+/** Mongo $cond: DEBIT Payment Gateway paid through student app. */
+const mongoPgAppCollectionCond = {
+    $and: [
+        ...mongoBankCollectionCond.$and,
+        { $eq: ['$paymentMode', 'Payment Gateway'] },
+        { $eq: ['$collectedBy', 'paid through student app'] }
     ]
 };
 
@@ -398,6 +433,9 @@ const getTransactionReports = async (req, res) => {
                 const isCredit = tx.transactionType === 'CREDIT';
                 const isCash = isCashCollectionTx(tx);
                 const isBank = isBankCollectionTx(tx);
+                const isUpiBank = isUpiBankCollectionTx(tx);
+                const isPgCounter = isPgCounterCollectionTx(tx);
+                const isPgApp = isPgAppCollectionTx(tx);
                 const isCancelled = tx.status === 'cancelled';
 
                 const normalizedCashierName = cashier.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -414,6 +452,9 @@ const getTransactionReports = async (req, res) => {
                         creditAmount: 0,
                         cashAmount: 0,
                         bankAmount: 0,
+                        upiBankAmount: 0,
+                        pgCounterAmount: 0,
+                        pgAppAmount: 0,
                         totalCount: 0,
                         feeHeadsMap: {},
                         transactions: []
@@ -428,7 +469,12 @@ const getTransactionReports = async (req, res) => {
                         if (isCash || isBank) {
                             group.debitAmount += amount;
                             if (isCash) group.cashAmount += amount;
-                            else group.bankAmount += amount;
+                            else {
+                                group.bankAmount += amount;
+                                if (isUpiBank) group.upiBankAmount += amount;
+                                else if (isPgCounter) group.pgCounterAmount += amount;
+                                else if (isPgApp) group.pgAppAmount += amount;
+                            }
                         }
                     }
                     if (isCredit) {
@@ -513,6 +559,9 @@ const getTransactionReports = async (req, res) => {
                         creditAmount: 0,
                         cashAmount: 0,
                         bankAmount: 0,
+                        upiBankAmount: 0,
+                        pgCounterAmount: 0,
+                        pgAppAmount: 0,
                         totalCount: 0,
                         feeHeadsMap: {},
                         transactions: [],
@@ -1261,6 +1310,21 @@ const getTransactionReports = async (req, res) => {
                         bankAmount: {
                             $sum: {
                                 $cond: [mongoBankCollectionCond, '$amount', 0]
+                            }
+                        },
+                        upiBankAmount: {
+                            $sum: {
+                                $cond: [mongoUpiBankCollectionCond, '$amount', 0]
+                            }
+                        },
+                        pgCounterAmount: {
+                            $sum: {
+                                $cond: [mongoPgCounterCollectionCond, '$amount', 0]
+                            }
+                        },
+                        pgAppAmount: {
+                            $sum: {
+                                $cond: [mongoPgAppCollectionCond, '$amount', 0]
                             }
                         },
                         transactions: {
