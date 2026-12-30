@@ -1579,7 +1579,7 @@ const buildDueReportData = async (queryParams = {}, user) => {
                 category: { $in: [...new Set(students.map(s => s.stud_type).filter(Boolean))] }
             }).lean(),
             StudentFee.find({ studentId: { $in: allIdentifiers } }).populate('feeHead', 'name code').lean(),
-            Transaction.find({ studentId: { $in: allIdentifiers }, status: { $ne: 'cancelled' } }).lean(),
+            Transaction.find({ studentId: { $in: allIdentifiers }, status: { $nin: ['cancelled', 'transferred'] } }).lean(),
             FeeHead.find().lean(),
             ServiceLateFeeConfig.find({ isActive: { $ne: false } }).lean(),
             DefaultLateFeeConfig.find({ isActive: true }).lean(),

@@ -865,7 +865,7 @@ const syncHostelFees = async (student, admissionNo) => {
         studentId: admissionNo,
         feeHead: hostelFeeHead._id,
         studentYear: String(fee.studentYear),
-        status: { $ne: 'cancelled' },
+        status: { $nin: ['cancelled', 'transferred'] },
         transactionType: 'DEBIT'
       }).lean();
       const paid = txs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
