@@ -444,6 +444,8 @@ const getStudentByAdmissionNumber = async (req, res) => {
                 eligibility_status, updatedBy, updatedAt
          FROM due_management_overrides
          WHERE (studentId = ? OR admissionNumber = ? OR (pinNo IS NOT NULL AND pinNo = ?))
+           AND academic_year_id IS NOT NULL
+           AND semester IS NOT NULL
            AND condonationEnabled = 1
            AND condonationAmount IS NOT NULL
            AND condonationAmount > 0
