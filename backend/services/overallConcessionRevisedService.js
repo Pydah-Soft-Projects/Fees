@@ -580,6 +580,10 @@ const applyRevisedConcessionTransactions = async ({
 
     let concessionAmount = 0;
     let extraDemandAmount = 0;
+    const resolvedCode = String(
+      maps?.feeHeadMap?.[String(feeHeadId)] || entry.feeHeadCode || ''
+    ).trim().toUpperCase();
+    const isTransportHead = resolvedCode === 'TRN01' || resolvedCode === 'TRN';
 
     if (cType === 'CONCESSION') {
       // CONCESSION: rawAmount is the concession discount amount
@@ -587,10 +591,14 @@ const applyRevisedConcessionTransactions = async ({
       extraDemandAmount = 0;
     } else {
       // REVISED: rawAmount is the revised target fee student pays
-      if (rawAmount > structureAmount) {
-        extraDemandAmount = rawAmount - structureAmount;
+      // Exception for Transport (TRN/TRN01): cap at the minimum of stage fee and revised fee
+      const effectiveTarget = isTransportHead
+        ? Math.min(structureAmount, rawAmount)
+        : rawAmount;
+      if (effectiveTarget > structureAmount) {
+        extraDemandAmount = effectiveTarget - structureAmount;
       } else {
-        concessionAmount = structureAmount - rawAmount;
+        concessionAmount = structureAmount - effectiveTarget;
       }
     }
 
