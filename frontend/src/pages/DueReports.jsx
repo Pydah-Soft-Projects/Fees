@@ -854,9 +854,7 @@ const DueReports = () => {
                 "Total Fee",
                 "Concession",
                 "Paid",
-                ...Array.from({ length: maxTerms }).map((_, i) => (
-                    termHeaderDates[i] ? `T${i + 1} Due (${termHeaderDates[i]})` : `T${i + 1} Due`
-                )),
+                ...Array.from({ length: maxTerms }).map((_, i) => `T${i + 1} Due`),
                 "Previous Due",
                 "Active Due",
                 "Due"
