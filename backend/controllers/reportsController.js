@@ -2469,6 +2469,8 @@ const buildDueReportData = async (queryParams = {}, user) => {
                 totalAmount: item.totalAmount,
                 paidAmount: item.paidAmount,
                 concessionAmount: item.concessionAmount,
+                declarationConcessionAmount: item.declarationConcessionAmount || 0,
+                applicationConcessionAmount: item.applicationConcessionAmount || 0,
                 dueAmount: item.dueAmount,
                 studentScholarStatus: item.studentScholarStatus,
                 isScholarshipApplicable: item.isScholarshipApplicable,

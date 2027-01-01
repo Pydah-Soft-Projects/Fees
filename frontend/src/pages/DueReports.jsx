@@ -1411,7 +1411,14 @@ const DueReports = () => {
             });
         }
 
-        const runClientTermAllocation = (totalAmount, paidAmount, concessionAmount, terms) => {
+        const runClientTermAllocation = (
+            totalAmount,
+            paidAmount,
+            concessionAmount,
+            terms,
+            declarationConcessionAmount = null,
+            applicationConcessionAmount = null
+        ) => {
             const list = Array.isArray(terms) && terms.length > 0
                 ? terms
                 : [{ termNumber: 1, percentage: 100, amount: totalAmount }];
@@ -1456,27 +1463,48 @@ const DueReports = () => {
                 };
             });
 
-            let remainingPaid = Math.max(0, paidAmount);
-            let remainingConc = Math.max(0, concessionAmount);
+            const hasSplitConcession = declarationConcessionAmount != null || applicationConcessionAmount != null;
+            const declConc = hasSplitConcession
+                ? Math.max(0, Math.round(Number(declarationConcessionAmount) || 0))
+                : 0;
+            let remainingApp = hasSplitConcession
+                ? Math.max(0, Math.round(Number(applicationConcessionAmount) || 0))
+                : Math.max(0, Math.round(Number(concessionAmount) || 0));
 
-            return targets.map(t => {
-                let bal = t.target;
+            const count = Math.max(1, targets.length);
+            const baseDecl = Math.floor(declConc / count);
+            const declShares = Array.from({ length: count }, () => baseDecl);
+            declShares[count - 1] += declConc - baseDecl * count;
 
-                const concTake = Math.min(remainingConc, bal);
-                bal -= concTake;
-                remainingConc -= concTake;
-
-                const paidTake = Math.min(remainingPaid, bal);
-                bal -= paidTake;
-                remainingPaid -= paidTake;
-
+            const rows = targets.map((t, idx) => {
+                const declTake = Math.min(declShares[idx], t.target);
                 return {
-                    termNumber: t.termNumber,
-                    balance: Math.max(0, bal),
-                    dueDate: t.dueDate,
-                    isActiveTerm: t.isActiveTerm
+                    ...t,
+                    balance: Math.max(0, t.target - declTake)
                 };
             });
+
+            let remainingPaid = Math.max(0, Math.round(Number(paidAmount) || 0));
+            for (const row of rows) {
+                const paidTake = Math.min(remainingPaid, row.balance);
+                row.balance -= paidTake;
+                remainingPaid -= paidTake;
+            }
+
+            for (const row of rows) {
+                if (remainingApp <= 0) break;
+                if (row.balance <= 0) continue;
+                const appTake = Math.min(remainingApp, row.balance);
+                row.balance -= appTake;
+                remainingApp -= appTake;
+            }
+
+            return rows.map(row => ({
+                termNumber: row.termNumber,
+                balance: Math.max(0, row.balance),
+                dueDate: row.dueDate,
+                isActiveTerm: row.isActiveTerm
+            }));
         };
 
         return sortedData.map(student => {
@@ -1538,7 +1566,9 @@ const DueReports = () => {
                         item.totalAmount || 0,
                         item.paidAmount || 0,
                         item.concessionAmount || 0,
-                        item.terms
+                        item.terms,
+                        item.declarationConcessionAmount,
+                        item.applicationConcessionAmount
                     );
 
                     termAllocations.forEach(tAlloc => {
