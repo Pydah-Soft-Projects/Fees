@@ -26,6 +26,7 @@ import DailyReportTemplate from '../components/DailyReportTemplate';
 import CollegeReportTemplate from '../components/CollegeReportTemplate';
 import AccountReportTemplate from '../components/AccountReportTemplate';
 import FeeHeadReportTemplate from '../components/FeeHeadReportTemplate';
+import SettlementReportView from '../components/SettlementReportView';
 import { useCampuses } from '../hooks/useCampuses';
 import { isRtfTransaction, isBankCollectionTx, isCashCollectionTx } from '../utils/reportTxHelpers';
 
@@ -736,6 +737,8 @@ const Reports = () => {
     const [startDate, setStartDate] = useState(formatLocalYYYYMMDD());
     const [endDate, setEndDate] = useState(formatLocalYYYYMMDD());
     const [data, setData] = useState([]);
+    const [settlementData, setSettlementData] = useState({ accounts: [], totals: {} });
+    const [settlementError, setSettlementError] = useState('');
     const [loading, setLoading] = useState(false);
     const [summary, setSummary] = useState({ totalConfirm: 0, count: 0 });
     const [expandedRows, setExpandedRows] = useState([]);
@@ -1682,6 +1685,19 @@ const Reports = () => {
         setLoading(true);
         setExpandedRows([]);
         try {
+            if (activeTab === 'settlement') {
+                setSettlementError('');
+                const res = await api.get('/reports/settlements', {
+                    params: {
+                        startDate,
+                        endDate,
+                        ...(selectedCollege ? { college: selectedCollege } : {}),
+                    }
+                });
+                setSettlementData(res.data || { accounts: [], totals: {} });
+                return;
+            }
+
             let groupBy = activeTab;
             if (activeTab === 'daily') groupBy = 'day';
             else if (activeTab === 'cashier') groupBy = 'cashier';
@@ -1726,6 +1742,10 @@ const Reports = () => {
 
         } catch (error) {
             console.error(error);
+            if (activeTab === 'settlement') {
+                setSettlementError(error.response?.data?.message || error.message || 'Failed to load settlement report');
+                setSettlementData({ accounts: [], totals: {} });
+            }
             if (error.response?.status === 403) {
                 alert('You do not have permission to view this report. Ensure Reports access is enabled in User Management.');
             }
@@ -1746,6 +1766,7 @@ const Reports = () => {
         { id: 'cashier', label: 'Cashiers', permission: 'reports_cashier_summary' },
         { id: 'college', label: 'College-wise', permission: 'reports_fee_head_summary' },
         { id: 'account', label: 'Account-wise', permission: 'reports_account_wise' },
+        { id: 'settlement', label: 'Settlement Report', permission: 'reports_account_wise' },
         { id: 'feeHead', label: 'Fee Head-wise', permission: 'reports_fee_head_summary' },
     ];
 
@@ -2086,6 +2107,7 @@ const Reports = () => {
                     <div className="max-w-[1700px] mx-auto space-y-6">
 
                         {/* 1. Stats Cards */}
+                        {activeTab !== 'settlement' && (
                         <div className={`grid grid-cols-1 md:grid-cols-2 ${(activeTab === 'daily' || activeTab === 'cashier') ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-4'} gap-4`}>
                             <StatCard
                                 title="Net Collection"
@@ -2136,6 +2158,7 @@ const Reports = () => {
                                 icon={CreditCard}
                             />
                         </div>
+                        )}
 
                         {/* 2. Main Data Section */}
                         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
@@ -2235,6 +2258,17 @@ const Reports = () => {
                             </div>
 
                             {/* Table */}
+                            {activeTab === 'settlement' ? (
+                                <div className="p-4 bg-gray-50/40">
+                                    <SettlementReportView
+                                        data={settlementData}
+                                        loading={loading}
+                                        error={settlementError}
+                                        startDate={startDate}
+                                        endDate={endDate}
+                                    />
+                                </div>
+                            ) : (
                             <div className="overflow-x-auto min-h-[400px]">
                                 <table className="w-full text-left border-collapse">
                                     <thead>
@@ -2366,6 +2400,7 @@ const Reports = () => {
                                     )}
                                 </table>
                             </div>
+                            )}
                         </div>
                     </div>
                     )}

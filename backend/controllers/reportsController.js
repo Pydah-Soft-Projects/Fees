@@ -1,6 +1,7 @@
 const Transaction = require('../models/Transaction');
 const StudentFee = require('../models/StudentFee');
 const mongoose = require('mongoose');
+const axios = require('axios');
 const db = require('../config/sqlDb');
 const collegeScope = require('../utils/collegeScope');
 const courseScope = require('../utils/courseScope');
@@ -2981,9 +2982,199 @@ const getDashboardStats = async (req, res) => {
     }
 };
 
+/**
+ * Settlement Report: fetches per-account / per-sub-merchant settlement totals from PPG
+ * and cross-references with Fees Transaction records for reconciliation.
+ */
+const getSettlementReport = async (req, res) => {
+    try {
+        const ppgBaseUrl = process.env.PPG_BASE_URL || 'http://localhost:5000/api/v1';
+        const appKey = process.env.PPG_APP_KEY;
+        const appSecret = process.env.PPG_APP_SECRET;
+
+        if (!appKey || !appSecret) {
+            return res.status(500).json({
+                message: 'PPG_APP_KEY or PPG_APP_SECRET is not configured on the server',
+            });
+        }
+
+        const {
+            startDate,
+            endDate,
+            college,
+            collegeCode,
+            subMerchantId,
+            provider,
+            providerConfigurationId,
+            applicationCode,
+        } = req.query;
+
+        // Resolve college name -> college code if needed
+        let resolvedCollegeCode = cleanReportField(collegeCode);
+        const collegeNameParam = cleanReportField(college);
+        if (!resolvedCollegeCode && collegeNameParam) {
+            try {
+                const [rows] = await db.query(
+                    'SELECT code FROM colleges WHERE code = ? OR name = ? LIMIT 1',
+                    [collegeNameParam, collegeNameParam]
+                );
+                resolvedCollegeCode = rows?.[0]?.code ? String(rows[0].code).trim() : collegeNameParam;
+            } catch {
+                resolvedCollegeCode = collegeNameParam;
+            }
+        }
+
+        const ppgRes = await axios.get(`${ppgBaseUrl}/payments/settlement-report`, {
+            params: {
+                scope: 'all',
+                ...(cleanReportField(applicationCode) ? { applicationCode: cleanReportField(applicationCode) } : {}),
+                ...(startDate ? { startDate } : {}),
+                ...(endDate ? { endDate } : {}),
+                ...(resolvedCollegeCode ? { collegeCode: resolvedCollegeCode } : {}),
+                ...(cleanReportField(subMerchantId) ? { subMerchantId: cleanReportField(subMerchantId) } : {}),
+                ...(cleanReportField(provider) ? { provider: cleanReportField(provider) } : {}),
+                ...(cleanReportField(providerConfigurationId)
+                    ? { providerConfigurationId: cleanReportField(providerConfigurationId) }
+                    : {}),
+            },
+            headers: {
+                'X-App-Key': appKey,
+                'X-App-Secret': appSecret,
+            },
+            timeout: 20000,
+        });
+
+        const ppgData = ppgRes.data?.data || { accounts: [], totals: {} };
+        const accounts = Array.isArray(ppgData.accounts) ? ppgData.accounts : [];
+
+        // Collect all PPG identifiers (paymentId, providerPaymentId, providerOrderId) to cross-reference with Fees Transaction records
+        const allLookupKeys = new Set();
+        accounts.forEach((acc) => {
+            (acc.transactions || []).forEach((tx) => {
+                if (tx.paymentId) allLookupKeys.add(String(tx.paymentId).trim());
+                if (tx.providerPaymentId) allLookupKeys.add(String(tx.providerPaymentId).trim());
+                if (tx.providerOrderId) allLookupKeys.add(String(tx.providerOrderId).trim());
+            });
+        });
+
+        const lookupKeyList = Array.from(allLookupKeys);
+        const feesTxMap = new Map();
+        if (lookupKeyList.length > 0) {
+            const feesTxs = await Transaction.find({
+                $or: [
+                    { gatewayPaymentId: { $in: lookupKeyList } },
+                    { referenceNo: { $in: lookupKeyList } },
+                ],
+            })
+                .populate('feeHead', 'name')
+                .lean();
+
+            feesTxs.forEach((ftx) => {
+                const keys = new Set();
+                if (ftx.gatewayPaymentId) keys.add(String(ftx.gatewayPaymentId).trim());
+                if (ftx.referenceNo) keys.add(String(ftx.referenceNo).trim());
+                keys.forEach((k) => {
+                    if (!allLookupKeys.has(k)) return;
+                    if (!feesTxMap.has(k)) feesTxMap.set(k, []);
+                    feesTxMap.get(k).push(ftx);
+                });
+            });
+        }
+
+        const enrichedAccounts = accounts.map((acc) => {
+            let matchedCount = 0;
+            let unrecordedCount = 0;
+            let feesRecordedTotal = 0;
+
+            const enrichedTxs = (acc.transactions || []).map((ptx) => {
+                const txKeys = [ptx.paymentId, ptx.providerPaymentId, ptx.providerOrderId]
+                    .map((v) => (v ? String(v).trim() : ''))
+                    .filter(Boolean);
+                const seenTxIds = new Set();
+                const linkedTxs = [];
+                txKeys.forEach((k) => {
+                    (feesTxMap.get(k) || []).forEach((ftx) => {
+                        const idStr = String(ftx._id);
+                        if (!seenTxIds.has(idStr)) {
+                            seenTxIds.add(idStr);
+                            linkedTxs.push(ftx);
+                        }
+                    });
+                });
+                const activeTxs = linkedTxs.filter(
+                    (t) => t.status !== 'cancelled' && t.transactionType === 'DEBIT'
+                );
+                const cancelledTxs = linkedTxs.filter((t) => t.status === 'cancelled');
+
+                const feesAmount = activeTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                const receipts = [...new Set(activeTxs.map((t) => t.receiptNumber).filter(Boolean))];
+                const feeHeads = [
+                    ...new Set(activeTxs.map((t) => t.feeHead?.name).filter(Boolean)),
+                ];
+                const firstTx = activeTxs[0] || cancelledTxs[0] || null;
+
+                let reconciliationStatus = 'NOT_RECORDED_IN_FEES';
+                if (activeTxs.length > 0) {
+                    if (Math.abs(feesAmount - ptx.amountRupees) < 0.01) {
+                        reconciliationStatus = 'MATCHED';
+                    } else {
+                        reconciliationStatus = 'AMOUNT_MISMATCH';
+                    }
+                    matchedCount += 1;
+                    feesRecordedTotal += feesAmount;
+                } else if (cancelledTxs.length > 0) {
+                    reconciliationStatus = 'CANCELLED_IN_FEES';
+                    unrecordedCount += 1;
+                } else {
+                    unrecordedCount += 1;
+                }
+
+                return {
+                    ...ptx,
+                    reconciliationStatus,
+                    feesAmount,
+                    feesReceipts: receipts,
+                    feesFeeHeads: feeHeads,
+                    feesStudentId: firstTx?.studentId || ptx.notes?.studentId || ptx.notes?.admissionNumber || '',
+                    feesStudentName: firstTx?.studentName || ptx.customer?.name || '',
+                };
+            });
+
+            return {
+                ...acc,
+                matchedCount,
+                unrecordedCount,
+                feesRecordedTotal: Number(feesRecordedTotal.toFixed(2)),
+                transactions: enrichedTxs,
+            };
+        });
+
+        res.json({
+            accounts: enrichedAccounts,
+            totals: ppgData.totals || {},
+        });
+    } catch (error) {
+        const upstreamStatus = error.response?.status;
+        // Never forward 401 from PPG to the Fees client — Fees frontend treats 401 as an expired user session and logs out.
+        const status = upstreamStatus === 401 || upstreamStatus === 403 ? 502 : (upstreamStatus || 500);
+        const msg =
+            error.response?.data?.error?.message ||
+            error.response?.data?.message ||
+            error.message ||
+            'Error fetching settlement report';
+        console.error('Settlement Report Error:', msg);
+        res.status(status).json({
+            message: upstreamStatus === 401
+                ? `PPG authentication failed (${msg}). Check PPG_APP_KEY / PPG_APP_SECRET for ${process.env.PPG_BASE_URL || 'PPG'}.`
+                : msg
+        });
+    }
+};
+
 module.exports = {
     getTransactionReports,
     getDueReports,
     getCollegeDuesSummary,
-    getDashboardStats
+    getDashboardStats,
+    getSettlementReport
 };
