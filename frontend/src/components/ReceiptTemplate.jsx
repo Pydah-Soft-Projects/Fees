@@ -152,7 +152,10 @@ const ReceiptTemplate = forwardRef(({ transaction, transactions, relatedTransact
                                         <div style={{ fontWeight: '700' }}>{displayName}</div>
                                         {item.remarks && (
                                             <div style={{ fontSize: is58 ? '7px' : '7.5px', fontStyle: 'italic', marginTop: '1px', lineHeight: '1.3', overflowWrap: 'anywhere' }}>
-                                                {item.remarks}
+                                                {String(item.remarks).replace(/Subjects:\s*([^()•]+)$/i, (_, list) => {
+                                                    const count = list.split(',').map(s => s.trim()).filter(Boolean).length;
+                                                    return count > 0 ? `Subjects (${count}): ${list.trim()}` : `Subjects: ${list}`;
+                                                })}
                                             </div>
                                         )}
                                     </td>
