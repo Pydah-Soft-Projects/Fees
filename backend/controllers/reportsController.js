@@ -3136,6 +3136,7 @@ const getSettlementReport = async (req, res) => {
                     feesReceipts: receipts,
                     feesFeeHeads: feeHeads,
                     feesStudentId: firstTx?.studentId || ptx.notes?.studentId || ptx.notes?.admissionNumber || '',
+                    feesPinNo: firstTx?.pinNo || '',
                     feesStudentName: firstTx?.studentName || ptx.customer?.name || '',
                 };
             });

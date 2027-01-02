@@ -117,15 +117,11 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
                 'ACCOUNT NAME',
                 'BANK ACCOUNT NO',
                 'SUB-MERCHANT ID',
-                'MERCHANT KEY ID',
                 'PROVIDER',
-                'ENV',
                 'TXN COUNT',
                 'GROSS AMOUNT (INR)',
                 'REFUNDED (INR)',
                 'NET SETTLEMENT (INR)',
-                'FEES RECORDED (INR)',
-                'UNRECORDED / MISMATCH',
             ],
         ];
 
@@ -135,15 +131,11 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
                 acc.accountName || '',
                 acc.accountNumber || '-',
                 acc.subMerchantId || '-',
-                acc.keyId || '-',
                 acc.provider || '',
-                acc.environment || '',
                 acc.transactionCount || 0,
                 acc.grossAmountRupees || 0,
                 acc.refundedAmountRupees || 0,
                 acc.netSettlementAmountRupees || 0,
-                acc.feesRecordedTotal || 0,
-                acc.unrecordedCount || 0,
             ]);
         });
 
@@ -154,35 +146,27 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             '',
             '',
             '',
-            '',
-            '',
             filteredTotals.transactionCount,
             Number(filteredTotals.grossAmountRupees.toFixed(2)),
             Number(filteredTotals.refundedAmountRupees.toFixed(2)),
             Number(filteredTotals.netSettlementAmountRupees.toFixed(2)),
-            Number(filteredTotals.feesRecordedTotal.toFixed(2)),
-            filteredTotals.unrecordedCount,
         ]);
 
         const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
         summarySheet['!merges'] = [
-            { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
-            { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } },
+            { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+            { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
         ];
         summarySheet['!cols'] = [
             { wch: 7 },
             { wch: 28 },
             { wch: 20 },
             { wch: 22 },
-            { wch: 22 },
             { wch: 12 },
-            { wch: 8 },
             { wch: 11 },
             { wch: 18 },
             { wch: 16 },
             { wch: 20 },
-            { wch: 18 },
-            { wch: 18 },
         ];
         XLSX.utils.book_append_sheet(wb, summarySheet, 'Settlement Summary');
 
@@ -191,73 +175,58 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             [`DATE RANGE: ${startDate} to ${endDate}`],
             [],
             [
-                'ACCOUNT NAME',
                 'SUB-MERCHANT ID',
-                'PROVIDER',
                 'PAID AT',
                 'PPG PAYMENT ID',
                 'PROVIDER PAYMENT ID',
                 'STUDENT ID',
+                'PIN NO',
                 'STUDENT NAME',
                 'COLLEGE',
                 'COURSE',
                 'RECEIPT NO(S)',
                 'FEE HEAD(S)',
-                'PPG GROSS (INR)',
-                'REFUNDED (INR)',
                 'NET SETTLEMENT (INR)',
-                'FEES RECORDED (INR)',
-                'RECONCILIATION STATUS',
             ],
         ];
 
         filteredAccounts.forEach((acc) => {
             (acc.transactions || []).forEach((tx) => {
                 detailRows.push([
-                    acc.accountName || '',
                     acc.subMerchantId || '-',
-                    acc.provider || '',
                     formatDateTime(tx.paidAt),
                     tx.paymentId || '',
                     tx.providerPaymentId || tx.providerOrderId || '',
                     tx.feesStudentId || '',
+                    tx.feesPinNo || '-',
                     tx.feesStudentName || '',
                     tx.college?.code || tx.college?.name || '',
                     tx.course?.code || tx.course?.name || '',
                     (tx.feesReceipts || []).join(', '),
                     (tx.feesFeeHeads || []).join(', '),
-                    tx.amountRupees || 0,
-                    tx.refundedAmountRupees || 0,
                     tx.netAmountRupees || 0,
-                    tx.feesAmount || 0,
-                    tx.reconciliationStatus || '',
                 ]);
             });
         });
 
         const detailSheet = XLSX.utils.aoa_to_sheet(detailRows);
         detailSheet['!merges'] = [
-            { s: { r: 0, c: 0 }, e: { r: 0, c: 16 } },
-            { s: { r: 1, c: 0 }, e: { r: 1, c: 16 } },
+            { s: { r: 0, c: 0 }, e: { r: 0, c: 11 } },
+            { s: { r: 1, c: 0 }, e: { r: 1, c: 11 } },
         ];
         detailSheet['!cols'] = [
-            { wch: 24 },
             { wch: 20 },
-            { wch: 12 },
             { wch: 20 },
             { wch: 24 },
             { wch: 24 },
+            { wch: 16 },
             { wch: 16 },
             { wch: 22 },
             { wch: 12 },
             { wch: 12 },
             { wch: 18 },
             { wch: 22 },
-            { wch: 16 },
-            { wch: 14 },
-            { wch: 18 },
-            { wch: 18 },
-            { wch: 22 },
+            { wch: 20 },
         ];
         XLSX.utils.book_append_sheet(wb, detailSheet, 'Transactions');
 
