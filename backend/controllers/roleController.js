@@ -42,7 +42,8 @@ const allPermissions = [
   'reports_daily_collection',
   'reports_cashier_summary',
   'reports_fee_head_summary',
-  'reports_account_wise'
+  'reports_account_wise',
+  'reports_settlement'
 ];
 
 const defaultRoles = [

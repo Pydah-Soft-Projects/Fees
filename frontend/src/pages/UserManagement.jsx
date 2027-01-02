@@ -604,7 +604,7 @@ const UserManagement = () => {
                 currentPermissions = currentPermissions.filter(p => !FEE_COLLECTION_SUBS.includes(p));
             }
             if (path === '/reports') {
-                currentPermissions = currentPermissions.filter(p => p !== 'reports_daily_collection' && p !== 'reports_cashier_summary' && p !== 'reports_fee_head_summary' && p !== 'reports_account_wise');
+                currentPermissions = currentPermissions.filter(p => p !== 'reports_daily_collection' && p !== 'reports_cashier_summary' && p !== 'reports_fee_head_summary' && p !== 'reports_account_wise' && p !== 'reports_settlement');
             }
             if (path === '/proceedings') {
                 currentPermissions = currentPermissions.filter(p => p !== 'proceedings_approve' && p !== 'proceedings_verify' && p !== 'proceedings_edit' && p !== 'proceedings_view');
@@ -626,6 +626,7 @@ const UserManagement = () => {
                 if (!currentPermissions.includes('reports_cashier_summary')) currentPermissions.push('reports_cashier_summary');
                 if (!currentPermissions.includes('reports_fee_head_summary')) currentPermissions.push('reports_fee_head_summary');
                 if (!currentPermissions.includes('reports_account_wise')) currentPermissions.push('reports_account_wise');
+                if (!currentPermissions.includes('reports_settlement')) currentPermissions.push('reports_settlement');
             }
             if (path === '/concessions') {
                 if (!currentPermissions.includes('concession_approvals')) currentPermissions.push('concession_approvals');
@@ -1605,7 +1606,7 @@ const UserManagement = () => {
                                                                             currentPermissions = currentPermissions.filter(p => !FEE_COLLECTION_SUBS.includes(p));
                                                                         }
                                                                         if (path === '/reports') {
-                                                                            currentPermissions = currentPermissions.filter(p => p !== 'reports_daily_collection' && p !== 'reports_cashier_summary' && p !== 'reports_fee_head_summary' && p !== 'reports_account_wise');
+                                                                            currentPermissions = currentPermissions.filter(p => p !== 'reports_daily_collection' && p !== 'reports_cashier_summary' && p !== 'reports_fee_head_summary' && p !== 'reports_account_wise' && p !== 'reports_settlement');
                                                                         }
                                                                         if (path === '/proceedings') {
                                                                             currentPermissions = currentPermissions.filter(p => p !== 'proceedings_approve' && p !== 'proceedings_verify' && p !== 'proceedings_edit' && p !== 'proceedings_view');
@@ -1629,6 +1630,7 @@ const UserManagement = () => {
                                                                             if (!currentPermissions.includes('reports_cashier_summary')) currentPermissions.push('reports_cashier_summary');
                                                                             if (!currentPermissions.includes('reports_fee_head_summary')) currentPermissions.push('reports_fee_head_summary');
                                                                             if (!currentPermissions.includes('reports_account_wise')) currentPermissions.push('reports_account_wise');
+                                                                            if (!currentPermissions.includes('reports_settlement')) currentPermissions.push('reports_settlement');
                                                                         }
                                                                         if (path === '/concessions') {
                                                                             if (!currentPermissions.includes('concession_approvals')) currentPermissions.push('concession_approvals');
@@ -1964,6 +1966,23 @@ const UserManagement = () => {
                                                                 />
                                                                 <span className="text-xs text-gray-600">Account-wise Summary</span>
                                                             </label>
+                                                            <label className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={(formData.permissions || []).includes('reports_settlement')}
+                                                                    onChange={(() => {
+                                                                        const toggle = () => {
+                                                                            let p = formData.permissions || [];
+                                                                            if (p.includes('reports_settlement')) p = p.filter(x => x !== 'reports_settlement');
+                                                                            else p = [...p, 'reports_settlement'];
+                                                                            setFormData({ ...formData, permissions: p });
+                                                                        };
+                                                                        return toggle;
+                                                                    })()}
+                                                                    className="rounded text-blue-600 focus:ring-blue-500"
+                                                                />
+                                                                <span className="text-xs text-gray-600">Settlement Report</span>
+                                                            </label>
                                                         </div>
                                                     )}
                                                 </div>
@@ -2249,7 +2268,7 @@ const UserManagement = () => {
                                                 {/* Sub-Permissions for Reports */}
                                                 {page.path === '/reports' && (roleFormData.permissions || []).includes('/reports') && (
                                                     <div className="ml-6 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                                                        {['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise'].map(sub => (
+                                                        {['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise', 'reports_settlement'].map(sub => (
                                                             <label key={sub} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-200 p-1 rounded">
                                                                 <input
                                                                     type="checkbox"
@@ -2558,7 +2577,7 @@ const UserManagement = () => {
 
                                                             {page.path === '/reports' && (
                                                                 <div className="mt-1.5 ml-2 space-y-1">
-                                                                    {['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise'].map(sub => (
+                                                                    {['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise', 'reports_settlement'].map(sub => (
                                                                         (viewPermissionsModal.user.permissions || []).includes(sub) && (
                                                                             <div key={sub} className="flex items-center gap-1.5 text-[10px] text-gray-600">
                                                                                 <span className="text-green-600">✓</span>

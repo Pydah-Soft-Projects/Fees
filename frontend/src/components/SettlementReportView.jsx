@@ -33,6 +33,17 @@ const formatDateTime = (raw) => {
     });
 };
 
+const formatDateOnly = (raw) => {
+    if (!raw) return '-';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    });
+};
+
 const RECON_BADGES = {
     MATCHED: {
         label: 'Matched in Fees',
@@ -152,10 +163,61 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             Number(filteredTotals.netSettlementAmountRupees.toFixed(2)),
         ]);
 
+        const styleTitleAndTable = (sheet, colCount, headerRowIdx, totalRowIdx) => {
+            try {
+                if (sheet['A1']) {
+                    sheet['A1'].s = {
+                        font: { bold: true, sz: 14 },
+                        alignment: { horizontal: 'center', vertical: 'center' },
+                    };
+                }
+                if (sheet['A2']) {
+                    sheet['A2'].s = {
+                        font: { bold: true, sz: 10 },
+                        alignment: { horizontal: 'center', vertical: 'center' },
+                    };
+                }
+                for (let c = 0; c < colCount; c++) {
+                    const hAddr = XLSX.utils.encode_cell({ r: headerRowIdx, c });
+                    if (sheet[hAddr]) {
+                        sheet[hAddr].s = {
+                            font: { bold: true, sz: 10 },
+                            fill: { fgColor: { rgb: 'F2F2F2' } },
+                            border: {
+                                top: { style: 'thin', color: { rgb: 'D1D5DB' } },
+                                bottom: { style: 'thin', color: { rgb: 'D1D5DB' } },
+                            },
+                        };
+                    }
+                    if (totalRowIdx !== null && totalRowIdx !== undefined) {
+                        const tAddr = XLSX.utils.encode_cell({ r: totalRowIdx, c });
+                        if (sheet[tAddr]) {
+                            sheet[tAddr].s = {
+                                font: { bold: true, sz: 11 },
+                                fill: { fgColor: { rgb: 'F2F2F2' } },
+                                border: {
+                                    top: { style: 'thin', color: { rgb: '9CA3AF' } },
+                                    bottom: { style: 'double', color: { rgb: '9CA3AF' } },
+                                },
+                            };
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error('Error styling settlement sheet:', e);
+            }
+        };
+
+        const summaryTotalRowIdx = summaryRows.length - 1;
+        summaryRows.push([]);
+        summaryRows.push(['Note: Amounts shown above are settled to the respective bank accounts on the next working day (T+1).']);
+        const summaryNoteRowIdx = summaryRows.length - 1;
+
         const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
         summarySheet['!merges'] = [
             { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
             { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
+            { s: { r: summaryNoteRowIdx, c: 0 }, e: { r: summaryNoteRowIdx, c: 8 } },
         ];
         summarySheet['!cols'] = [
             { wch: 7 },
@@ -168,6 +230,12 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             { wch: 16 },
             { wch: 20 },
         ];
+        styleTitleAndTable(summarySheet, 9, 3, summaryTotalRowIdx);
+        if (summarySheet[`A${summaryNoteRowIdx + 1}`]) {
+            summarySheet[`A${summaryNoteRowIdx + 1}`].s = {
+                font: { italic: true, sz: 10, color: { rgb: '4B5563' } },
+            };
+        }
         XLSX.utils.book_append_sheet(wb, summarySheet, 'Settlement Summary');
 
         const detailRows = [
@@ -176,15 +244,15 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             [],
             [
                 'SUB-MERCHANT ID',
-                'PAID AT',
                 'PPG PAYMENT ID',
                 'PROVIDER PAYMENT ID',
+                'PAID AT',
+                'RECEIPT NO(S)',
                 'STUDENT ID',
                 'PIN NO',
                 'STUDENT NAME',
                 'COLLEGE',
                 'COURSE',
-                'RECEIPT NO(S)',
                 'FEE HEAD(S)',
                 'NET SETTLEMENT (INR)',
             ],
@@ -194,21 +262,38 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             (acc.transactions || []).forEach((tx) => {
                 detailRows.push([
                     acc.subMerchantId || '-',
-                    formatDateTime(tx.paidAt),
                     tx.paymentId || '',
                     tx.providerPaymentId || tx.providerOrderId || '',
+                    formatDateOnly(tx.paidAt),
+                    (tx.feesReceipts || []).join(', ') || '-',
                     tx.feesStudentId || '',
                     tx.feesPinNo || '-',
                     tx.feesStudentName || '',
                     tx.college?.code || tx.college?.name || '',
                     tx.course?.code || tx.course?.name || '',
-                    (tx.feesReceipts || []).join(', '),
-                    (tx.feesFeeHeads || []).join(', '),
+                    (tx.feesFeeHeads || []).join(', ') || '-',
                     tx.netAmountRupees || 0,
                 ]);
             });
         });
 
+        detailRows.push([]);
+        detailRows.push([
+            '',
+            'GRAND TOTAL',
+            `Txns: ${filteredTotals.transactionCount}`,
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            Number(filteredTotals.netSettlementAmountRupees.toFixed(2)),
+        ]);
+
+        const detailTotalRowIdx = detailRows.length - 1;
         const detailSheet = XLSX.utils.aoa_to_sheet(detailRows);
         detailSheet['!merges'] = [
             { s: { r: 0, c: 0 }, e: { r: 0, c: 11 } },
@@ -216,18 +301,19 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
         ];
         detailSheet['!cols'] = [
             { wch: 20 },
+            { wch: 24 },
+            { wch: 24 },
             { wch: 20 },
-            { wch: 24 },
-            { wch: 24 },
-            { wch: 16 },
-            { wch: 16 },
-            { wch: 22 },
-            { wch: 12 },
-            { wch: 12 },
             { wch: 18 },
-            { wch: 22 },
+            { wch: 16 },
+            { wch: 16 },
+            { wch: 24 },
+            { wch: 12 },
+            { wch: 12 },
+            { wch: 24 },
             { wch: 20 },
         ];
+        styleTitleAndTable(detailSheet, 12, 3, detailTotalRowIdx);
         XLSX.utils.book_append_sheet(wb, detailSheet, 'Transactions');
 
         XLSX.writeFile(wb, `PPG_Settlement_Report_${startDate}_to_${endDate}.xlsx`);

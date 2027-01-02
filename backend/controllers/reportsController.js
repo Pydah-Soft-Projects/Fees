@@ -3059,6 +3059,7 @@ const getSettlementReport = async (req, res) => {
 
         const lookupKeyList = Array.from(allLookupKeys);
         const feesTxMap = new Map();
+        const studentIdsForPinLookup = new Set();
         if (lookupKeyList.length > 0) {
             const feesTxs = await Transaction.find({
                 $or: [
@@ -3070,6 +3071,9 @@ const getSettlementReport = async (req, res) => {
                 .lean();
 
             feesTxs.forEach((ftx) => {
+                if (ftx.studentId && !ftx.pinNo) {
+                    studentIdsForPinLookup.add(String(ftx.studentId).trim());
+                }
                 const keys = new Set();
                 if (ftx.gatewayPaymentId) keys.add(String(ftx.gatewayPaymentId).trim());
                 if (ftx.referenceNo) keys.add(String(ftx.referenceNo).trim());
@@ -3079,6 +3083,42 @@ const getSettlementReport = async (req, res) => {
                     feesTxMap.get(k).push(ftx);
                 });
             });
+        }
+
+        // Also collect studentId from PPG notes for any unrecorded transactions
+        accounts.forEach((acc) => {
+            (acc.transactions || []).forEach((ptx) => {
+                const sid = ptx.notes?.studentId || ptx.notes?.admissionNumber;
+                if (sid) studentIdsForPinLookup.add(String(sid).trim());
+            });
+        });
+
+        // Resolve pin_no and student_name from SQL students table
+        const sqlStudentMap = new Map();
+        if (studentIdsForPinLookup.size > 0) {
+            try {
+                const sidArr = Array.from(studentIdsForPinLookup);
+                const placeholders = sidArr.map(() => '?').join(',');
+                const [sqlRows] = await db.query(
+                    `SELECT admission_number, pin_no, student_name FROM students WHERE admission_number IN (${placeholders}) OR pin_no IN (${placeholders})`,
+                    [...sidArr, ...sidArr]
+                );
+                sqlRows.forEach((s) => {
+                    const info = {
+                        admissionNumber: s.admission_number || '',
+                        pinNo: s.pin_no || '',
+                        studentName: s.student_name || '',
+                    };
+                    if (s.admission_number) {
+                        sqlStudentMap.set(String(s.admission_number).trim().toLowerCase(), info);
+                    }
+                    if (s.pin_no) {
+                        sqlStudentMap.set(String(s.pin_no).trim().toLowerCase(), info);
+                    }
+                });
+            } catch (sqlErr) {
+                console.warn('SQL student PIN lookup warning:', sqlErr.message);
+            }
         }
 
         const enrichedAccounts = accounts.map((acc) => {
@@ -3129,15 +3169,18 @@ const getSettlementReport = async (req, res) => {
                     unrecordedCount += 1;
                 }
 
+                const rawStudentId = firstTx?.studentId || ptx.notes?.studentId || ptx.notes?.admissionNumber || '';
+                const sqlInfo = rawStudentId ? sqlStudentMap.get(String(rawStudentId).trim().toLowerCase()) : null;
+
                 return {
                     ...ptx,
                     reconciliationStatus,
                     feesAmount,
                     feesReceipts: receipts,
                     feesFeeHeads: feeHeads,
-                    feesStudentId: firstTx?.studentId || ptx.notes?.studentId || ptx.notes?.admissionNumber || '',
-                    feesPinNo: firstTx?.pinNo || '',
-                    feesStudentName: firstTx?.studentName || ptx.customer?.name || '',
+                    feesStudentId: sqlInfo?.admissionNumber || rawStudentId,
+                    feesPinNo: firstTx?.pinNo || sqlInfo?.pinNo || '',
+                    feesStudentName: firstTx?.studentName || sqlInfo?.studentName || ptx.customer?.name || '',
                 };
             });
 

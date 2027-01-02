@@ -167,6 +167,7 @@ const ALL_PERMISSIONS = [
   'reports_cashier_summary',
   'reports_fee_head_summary',
   'reports_account_wise',
+  'reports_settlement',
   'transaction_date_change'
 ];
 
@@ -271,7 +272,7 @@ async function seedRolesAndUsers() {
         'fee_collection_pay', 'fee_collection_concession', 'fee_collection_edit',
         'overall_concession_add', 'overall_concession_view', 'overall_concession_requests_read',
         'proceedings_view', 'proceedings_edit', 'proceedings_verify',
-        'reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise'
+        'reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise', 'reports_settlement'
       ]
     },
     {

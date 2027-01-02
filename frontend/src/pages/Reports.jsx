@@ -1766,11 +1766,11 @@ const Reports = () => {
         { id: 'cashier', label: 'Cashiers', permission: 'reports_cashier_summary' },
         { id: 'college', label: 'College-wise', permission: 'reports_fee_head_summary' },
         { id: 'account', label: 'Account-wise', permission: 'reports_account_wise' },
-        { id: 'settlement', label: 'Settlement Report', permission: 'reports_account_wise' },
+        { id: 'settlement', label: 'Settlement Report', permission: 'reports_settlement' },
         { id: 'feeHead', label: 'Fee Head-wise', permission: 'reports_fee_head_summary' },
     ];
 
-    const reportSubPermissions = ['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise'];
+    const reportSubPermissions = ['reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise', 'reports_settlement'];
     const hasGranularReportPerms = reportSubPermissions.some((p) => permissions.includes(p));
 
     const tabs = role === 'superadmin' || role === 'admin'

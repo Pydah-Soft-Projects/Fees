@@ -12,6 +12,10 @@ const API_ACCESS_RULES = [
     permissions: ['/reports', 'reports_daily_collection', 'reports_cashier_summary', 'reports_fee_head_summary', 'reports_account_wise'],
   },
   {
+    prefix: '/api/reports/settlements',
+    permissions: ['/reports', 'reports_settlement'],
+  },
+  {
     prefix: '/api/reports/dues',
     permissions: ['/due-reports'],
   },
