@@ -746,19 +746,29 @@ const processLateFees = async (req, res) => {
             }
 
           } else {
-            // Not overdue or fully paid: Delete ALL unpaid late fee records for this term
-            for (const item of existingLateFees) {
-              const lateFeePaidTxns = await Transaction.find({
-                studentId: student.admission_number,
-                feeHead: demandHead._id,
-                studentYear: firstStruct.studentYear,
-                semester: firstStruct.semester,
-                status: { $nin: ['cancelled', 'transferred'] }
-              });
-              const lateFeePaid = lateFeePaidTxns.reduce((sum, t) => sum + t.amount, 0);
+            // Not overdue, fully paid, or scholarship-exempt: remove unpaid late fee records for this term
+            const lateFeePaidTxns = await Transaction.find({
+              studentId: student.admission_number,
+              feeHead: demandHead._id,
+              studentYear: firstStruct.studentYear,
+              semester: firstStruct.semester,
+              status: { $nin: ['cancelled', 'transferred'] }
+            });
+            const lateFeePaid = lateFeePaidTxns.reduce((sum, t) => sum + t.amount, 0);
+            const totalExistingAmount = existingLateFees
+              .filter(f => f.isActive !== false)
+              .reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
+            let remainingUnpaid = Math.max(0, totalExistingAmount - lateFeePaid);
 
-              if (lateFeePaid === 0) {
+            for (const item of existingLateFees) {
+              if (item.isActive === false) continue;
+              const itemAmt = Number(item.amount) || 0;
+              const isCurrentStructItem =
+                matchingLateFee && String(item._id) === String(matchingLateFee._id);
+
+              if (lateFeePaid === 0 || (isCurrentStructItem && remainingUnpaid >= itemAmt)) {
                 await StudentFee.findByIdAndDelete(item._id);
+                remainingUnpaid = Math.max(0, remainingUnpaid - itemAmt);
                 results.push({ student: student.admission_number, status: 'Removed (Date/Payment Mismatch)', amount: item.amount });
               }
             }

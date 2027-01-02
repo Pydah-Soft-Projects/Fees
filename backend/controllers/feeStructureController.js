@@ -817,7 +817,14 @@ const getStudentFeeDetails = async (req, res) => {
           } else {
             groupedData[key].paidAmount += (t.amount || 0);
           }
-          if (t.remarks && groupedData[key].remarksList && !groupedData[key].remarksList.includes(t.remarks)) {
+          // Only fall back to transaction remarks if the group has no demand remarks yet
+          // (so cashier payment remarks like "- UTF FEE" do not duplicate demand DETAILS).
+          if (
+            t.remarks &&
+            t.remarks !== 'Extra Demand as per declaration' &&
+            groupedData[key].remarksList &&
+            groupedData[key].remarksList.length === 0
+          ) {
             groupedData[key].remarksList.push(t.remarks);
             groupedData[key].remarks = groupedData[key].remarksList.join('\n');
           }
