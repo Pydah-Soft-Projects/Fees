@@ -219,9 +219,13 @@ const SettlementReportView = ({ data, loading, error, startDate, endDate }) => {
             { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
             { s: { r: summaryNoteRowIdx, c: 0 }, e: { r: summaryNoteRowIdx, c: 8 } },
         ];
+        const maxAccountNameLen = filteredAccounts.reduce(
+            (max, acc) => Math.max(max, String(acc.accountName || '').length),
+            24
+        );
         summarySheet['!cols'] = [
             { wch: 7 },
-            { wch: 28 },
+            { wch: maxAccountNameLen + 4 },
             { wch: 20 },
             { wch: 22 },
             { wch: 12 },
